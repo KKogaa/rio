@@ -24,7 +24,7 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "rio",
 		Short:         "rio: interactive TUI and scriptable HTTP client",
-		Long:          "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by JSON spec files.",
+		Long:          "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by OpenAPI documents.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {

@@ -1,34 +1,49 @@
 ---
 name: rio
-description: Use the rio CLI to list, create, send, detect, and generate HTTP request specs with structured JSON output.
+description: Use the rio CLI to list, send, create, convert, detect, and generate OpenAPI operations and test cases with structured JSON output.
 ---
 
-# rio — Scriptable HTTP Client
+# rio — Scriptable OpenAPI HTTP Client
 
-`rio` is a local single-binary HTTP client driven by JSON request spec files. Use its non-interactive subcommands with `--json` when scripting or testing APIs from an AI coding agent.
+`rio` is a local single-binary HTTP client that reads OpenAPI documents (OpenAPI 3.x and Swagger 2.0, YAML or JSON) and sends their operations. OpenAPI is the only format `rio` reads, writes, and generates. Use its non-interactive subcommands with `--json` when scripting or testing APIs from an AI coding agent.
 
 ## Core Commands
 
-- **List specs in the working directory**
+- **List OpenAPI operations in the working directory**
   ```bash
   rio list --json
   ```
-- **Send a request by file path or spec name**
+- **Send an operation by `operationId` or `"METHOD /path"`**
   ```bash
-  rio send ./examples/send_get_request.json --json
-  rio send --name "Example Request 1" --json
+  rio send examples/openapi.yaml listUsers --json
+  rio send examples/openapi.yaml "GET /users/{userId}" --param userId=7 --json
+  rio send examples/openapi.yaml createUser --example admin --fail --json
+  rio send examples/openapi.yaml createUser --server http://localhost:9090 --header 'X-Request-ID: demo' --body '{"name":"Alan Turing"}' --json
   ```
-- **Create a new request spec file**
+  Supported `rio send` flags: `--example <name>`, `--server <url>`, `--param name=value` (repeatable), `--header 'Name: value'` (repeatable), `--body <json-or-text>`, `--json`, `--fail`, `-v`/`--verbose`.
+- **Scaffold a rio-owned OpenAPI document or add an operation**
   ```bash
-  rio create --output req.json --requestName "Health Check" --method GET --url http://localhost:8080/health
+  rio create --output api.yaml --requestName "Health Check" --method GET --url http://localhost:8080/health --json
+  rio create api.yaml --requestName "Create Item" --method POST --url http://localhost:8080/items --json
   ```
-- **Detect API contracts (OpenAPI/Swagger, live docs, or source routes)**
+- **Convert legacy JSON request specs into one rio-owned OpenAPI document**
+  ```bash
+  rio convert requests/ --output requests.yaml --json
+  ```
+- **Detect API contracts (OpenAPI/Swagger files, live docs URLs, or source routes)**
   ```bash
   rio detect --json
+  rio detect --source files --dir . --json
   ```
-- **Generate runnable rio specs from detected contracts**
+- **Generate runnable test cases as named OpenAPI examples**
   ```bash
-  rio generate --json
+  rio generate --file api.yaml --json
+  rio generate --file api.yaml --operation getUser --output api.rio.yaml --json
+  ```
+- **Inspect configured AI agent harnesses**
+  ```bash
+  rio agents list --json
+  rio agents check --json
   ```
 - **Inspect or manage installed rio skills**
   ```bash
@@ -37,9 +52,18 @@ description: Use the rio CLI to list, create, send, detect, and generate HTTP re
   rio skills uninstall --dry-run --json
   ```
 
+## Operation Selection, Examples, and Overrides
+
+1. **Operation selection**: pass `<document>` (path to an OpenAPI file) and `<operation>` as either its `operationId` (`getUser`) or `"METHOD /path"` matching the document's path template (`"GET /users/{userId}"`).
+2. **Named examples**: entries under OpenAPI's `examples` map on parameters and request body media types that share a name form one test case. Select one with `--example <name>`.
+3. **Override precedence**: CLI overrides (`--server`, `--param`, `--header`, `--body`) win over the selected `--example`, which wins over document defaults (`example`, first named example, or schema `default`). Undeclared `--param` names are appended as query parameters.
+4. **Document ownership**: `rio` writes only to documents marked with top-level `x-rio-owned: true` (`rio create`, `rio generate`, `rio convert`). It never modifies user-owned API contracts; when saving generated or TUI test cases for a non-owned document, `rio` writes to a companion file next to it (`api.yaml` → `api.rio.yaml`).
+
+See `references/spec-format.md` for document structure, resolution rules, and ownership details.
+
 ## Guidelines for Agents
 
 1. Always pass `--json` when parsing command output programmatically.
 2. Never launch plain `rio` without a subcommand in a TTY unless the user asked for the interactive TUI.
-3. Keep request specs in v0-compatible JSON format (see `references/spec-format.md`).
+3. Keep all requests and test cases in OpenAPI format (see `references/spec-format.md`), and never ask `rio` to mutate a document that does not have `x-rio-owned: true`.
 4. Avoid hitting external production endpoints unless explicitly requested by the user.
