@@ -13,14 +13,14 @@ import (
 
 // scrubber hides the secrets of every environment, of earlier sends in this
 // session, and the given ones.
-func (s *service) scrubber(sess session, extra []env.Var) *strings.Replacer {
+func (s *service) scrubber(project cli.Project, extra []env.Var) *strings.Replacer {
 	s.mu.Lock()
 	vars := slices.Concat(s.sent, extra)
 	s.mu.Unlock()
-	for _, e := range sess.envs {
+	for _, e := range project.Envs {
 		vars = append(vars, e.Vars...)
 	}
-	return env.SecretReplacer(vars, s.opts.MinSecretLen, func(string) string { return maskedValue })
+	return env.SecretReplacer(vars, s.opts.MinSecretLen, func(string) string { return cli.MaskedValue })
 }
 
 // rememberSecrets keeps sent secrets scrubbed after their variable changes.

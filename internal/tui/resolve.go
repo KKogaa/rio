@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -98,21 +96,4 @@ func (m Model) maskReplacer() *strings.Replacer {
 
 func (m Model) placeholderReplacer() *strings.Replacer {
 	return m.secretReplacer(func(key string) string { return "{{" + key + "}}" })
-}
-
-// maskError hides secret values that transport errors repeat, such as the URL.
-func maskError(err error, mask *strings.Replacer) error {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return err
-	}
-	var reqErr *core.RequestError
-	if !errors.As(err, &reqErr) {
-		return errors.New(mask.Replace(err.Error()))
-	}
-	masked := *reqErr
-	masked.URL = mask.Replace(reqErr.URL)
-	if reqErr.Err != nil {
-		masked.Err = errors.New(mask.Replace(reqErr.Err.Error()))
-	}
-	return &masked
 }

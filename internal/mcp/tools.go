@@ -149,24 +149,24 @@ func (s *service) getOperation(ctx context.Context, _ *sdk.CallToolRequest, in G
 	if err != nil {
 		return nil, GetOperationOutput{}, err
 	}
-	sess, err := s.loadSession(ctx, in.Environment)
+	project, err := s.loadProject(ctx, in.Environment)
 	if err != nil {
 		return nil, GetOperationOutput{}, err
 	}
-	req, err := sess.build(buildInput{
-		document: relPath,
-		doc:      doc,
-		op:       op,
-		call:     openapi.ResolveOptions{Example: in.Example},
-		useSaved: useSavedEdits(in.UseSavedEdits),
+	req, err := project.Build(cli.BuildInput{
+		Document:   relPath,
+		Doc:        doc,
+		Operation:  op,
+		Call:       openapi.ResolveOptions{Example: in.Example},
+		SavedEdits: useSavedEdits(in.UseSavedEdits),
 	})
-	scrub := s.scrubber(sess, req.secrets)
+	scrub := s.scrubber(project, req.Secrets)
 	out := GetOperationOutput{Document: relPath, Operation: op}
 	if err != nil {
 		out.ResolveError = scrub.Replace(err.Error())
 	}
-	if err == nil || len(req.unknown) > 0 && req.echo.URL != "" {
-		out.Request = previewRequest(req.echo, scrub)
+	if err == nil || len(req.Unknown) > 0 && req.Echo.URL != "" {
+		out.Request = previewRequest(req.Echo, scrub)
 	}
 	return nil, out, nil
 }
@@ -190,15 +190,15 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err != nil {
 		return nil, SendResult{}, err
 	}
-	sess, err := s.loadSession(ctx, in.Environment)
+	project, err := s.loadProject(ctx, in.Environment)
 	if err != nil {
 		return nil, SendResult{}, err
 	}
-	req, err := sess.build(buildInput{
-		document: relPath,
-		doc:      doc,
-		op:       op,
-		call: openapi.ResolveOptions{
+	req, err := project.Build(cli.BuildInput{
+		Document:  relPath,
+		Doc:       doc,
+		Operation: op,
+		Call: openapi.ResolveOptions{
 			Server:  in.Server,
 			Example: in.Example,
 			Params:  in.Params,
@@ -206,21 +206,21 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 			Body:    in.Body,
 			HasBody: in.Body != nil,
 		},
-		useSaved: useSavedEdits(in.UseSavedEdits),
+		SavedEdits: useSavedEdits(in.UseSavedEdits),
 	})
-	scrub := s.scrubber(sess, req.secrets)
+	scrub := s.scrubber(project, req.Secrets)
 	if err != nil {
 		return nil, SendResult{}, scrubError(err, scrub)
 	}
-	s.rememberSecrets(req.secrets)
-	resp, err := s.execute(ctx, req.send, allowedHosts(doc, op, sess.varMap(false)))
+	s.rememberSecrets(req.Secrets)
+	resp, err := s.execute(ctx, req.Send, allowedHosts(doc, op, project.Vars(false)))
 	if err != nil {
 		return nil, SendResult{}, scrubError(err, scrub)
 	}
 
 	bodyBytes := len(resp.RawBody)
 	resp = env.ScrubResponse(resp, scrub)
-	summary := cli.BuildSendOutput(cli.PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req.echo}, resp)
+	summary := cli.BuildSendOutput(cli.PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req.Echo}, resp)
 	body, truncated := truncateBody(resp.RawBody, s.opts.MaxBodyBytes)
 	result := SendResult{
 		Request: scrubRequest(summary.Request, scrub),
@@ -312,17 +312,17 @@ func (s *service) checkSavedServer(ctx context.Context, doc *openapi.Document, o
 	if server == "" || slices.Contains(slices.Concat(doc.Servers, op.Servers), server) {
 		return nil
 	}
-	sess, err := s.loadSession(ctx, "")
+	project, err := s.loadProject(ctx, "")
 	if err != nil {
 		return err
 	}
-	vars := sess.varMap(false)
+	vars := project.Vars(false)
 	expanded, unknown := env.Expand(server, vars)
 	if len(unknown) > 0 {
 		return fmt.Errorf("unknown variables in server: %s", strings.Join(unknown, ", "))
 	}
 	if err := checkHost(expanded, allowedHosts(doc, op, vars), s.opts.AllowedHosts, s.opts.ConfigPath); err != nil {
-		return scrubError(err, s.scrubber(sess, nil))
+		return scrubError(err, s.scrubber(project, nil))
 	}
 	return nil
 }
