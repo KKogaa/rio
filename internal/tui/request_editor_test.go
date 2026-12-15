@@ -456,7 +456,7 @@ func TestSaveAsCaseKeepsSavedCookieHeader(t *testing.T) {
 	writeTestFile(t, dir, "c.yaml", `openapi: "3.1.0"
 info: {title: C, version: "1"}
 x-rio-owned: true
-servers: [{url: ` + rec.srv.URL + `}]
+servers: [{url: `+rec.srv.URL+`}]
 paths:
   /c:
     get:
