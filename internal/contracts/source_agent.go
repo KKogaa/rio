@@ -170,17 +170,16 @@ func ParseAgentEndpoints(raw string) ([]Endpoint, error) {
 	}
 
 	blocks := extractFencedBlocks(trimmed)
-	if items, ok, blockErr := parseFencedEndpointBlocks(blocks); ok {
+	items, ok, blockErr := parseFencedEndpointBlocks(blocks)
+	if ok {
 		return validateAndNormalizeEndpoints(items)
-	} else if blockErr != nil {
-		if inlineItems, inlineOK := parseInlineEndpointArray(trimmed); inlineOK {
-			return validateAndNormalizeEndpoints(inlineItems)
-		}
-		return nil, fmt.Errorf("%w: %v", ErrInvalidAgentOutput, blockErr)
 	}
 
-	if items, ok := parseInlineEndpointArray(trimmed); ok {
-		return validateAndNormalizeEndpoints(items)
+	if inlineItems, inlineOK := parseInlineEndpointArray(trimmed); inlineOK {
+		return validateAndNormalizeEndpoints(inlineItems)
+	}
+	if blockErr != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidAgentOutput, blockErr)
 	}
 
 	return nil, fmt.Errorf("%w: no valid JSON endpoint array found in agent output", ErrInvalidAgentOutput)
@@ -241,21 +240,18 @@ func parseFencedEndpointBlocks(blocks []string) ([]rawAgentEndpoint, bool, error
 }
 
 func parseInlineEndpointArray(text string) ([]rawAgentEndpoint, bool) {
-	offset := 0
-	for offset < len(text) {
-		rel := strings.IndexByte(text[offset:], '[')
-		if rel < 0 {
-			return nil, false
+	for i := 0; i < len(text); i++ {
+		if text[i] != '[' {
+			continue
 		}
-		start := offset + rel
-		candidate, ok := extractBalancedArray(text, start)
-		if ok {
-			var items []rawAgentEndpoint
-			if err := json.Unmarshal([]byte(candidate), &items); err == nil {
-				return items, true
-			}
+		candidate, ok := extractBalancedArray(text, i)
+		if !ok {
+			continue
 		}
-		offset = start + 1
+		var items []rawAgentEndpoint
+		if err := json.Unmarshal([]byte(candidate), &items); err == nil {
+			return items, true
+		}
 	}
 	return nil, false
 }
