@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -171,8 +172,18 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 
 func runRio(t *testing.T, binPath, dir string, args ...string) (string, string, int) {
 	t.Helper()
+	return runRioInHome(t, binPath, dir, t.TempDir(), args...)
+}
+
+func runRioInHome(t *testing.T, binPath, dir, home string, args ...string) (string, string, int) {
+	t.Helper()
 	cmd := exec.Command(binPath, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"RIO_NO_AUTO_SKILLS=",
+	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -187,4 +198,31 @@ func runRio(t *testing.T, binPath, dir string, args ...string) (string, string, 
 		}
 	}
 	return stdout.String(), stderr.String(), code
+}
+
+func TestBinaryFirstLaunchAutoInstallStaysInIsolatedHome(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "rio")
+	build := exec.Command("go", "build", "-o", binPath, "../..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build failed: %v\n%s", err, string(out))
+	}
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatalf("mkdir harness: %v", err)
+	}
+
+	stdout, stderr, code := runRioInHome(t, binPath, t.TempDir(), home, "list", "--json")
+
+	if code != 0 {
+		t.Fatalf("list --json exited %d: %s", code, stderr)
+	}
+	if !json.Valid([]byte(stdout)) {
+		t.Fatalf("stdout is not pure JSON: %q", stdout)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "rio", "SKILL.md")); err != nil {
+		t.Fatalf("expected auto-install inside the isolated home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "rio", "skills-state.json")); err != nil {
+		t.Fatalf("expected state marker inside the isolated home: %v", err)
+	}
 }
