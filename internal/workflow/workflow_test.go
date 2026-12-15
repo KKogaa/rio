@@ -116,7 +116,7 @@ func TestParseRejects(t *testing.T) {
 		"empty":             {"", "empty file"},
 		"empty step item":   {step("  -\n"), "steps has an empty item"},
 		"only empty step":   {"name: w\nsteps:\n  -\n", "steps has an empty item"},
-		"two documents":     {step("") + "---\nname: x\n", "exactly one workflow"},
+		"two documents":     {step("") + "---\nname: x\n", "only one YAML document"},
 		"unknown field":     {step("    retries: 2\n"), "retries"},
 		"bad name":          {"name: Bad Name\nsteps: [{name: a, project: p, operation: o}]", "invalid workflow name"},
 		"no steps":          {"name: w\n", "at least one step"},

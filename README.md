@@ -95,6 +95,8 @@ rio workflow run ./flows/smoke.yaml --json                 # or from a file
 
 `run` prints one line per step, or the full result with `--json`, and exits 1 when a step fails. See the [workflow format](skills/references/workflow-format.md).
 
+In the TUI, `w` adds the selected operation and case as a step, to a new or existing workflow, and `W` opens the workflows. On a workflow's steps, `e` edits the step as YAML (`ctrl+s` saves it only if valid), `K`/`J` reorder and `d` deletes. Saving from the TUI rewrites the file, so YAML comments are lost; press `o` to edit the whole file in `$EDITOR` instead.
+
 ## Use rio from an AI agent (MCP)
 
 `rio mcp [document]` runs a stdio [MCP](https://modelcontextprotocol.io) server named `rio`, so an agent can list, preview, send and save operations without shelling out. It serves the documents under `--dir` (default: `specs_dir` from the config), or only `[document]` and its `.rio.yaml` companion when one is given.

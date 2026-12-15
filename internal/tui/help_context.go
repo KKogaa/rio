@@ -29,11 +29,11 @@ func (m Model) workbenchHelp() bindingSet {
 	full := [][]key.Binding{
 		{k.Find, k.Move, k.Pages, k.NextPane, k.FocusPanes},
 		{k.Send, k.Edit, k.Server, k.CaseNav, k.Cancel},
-		{k.Agent, k.Agents, k.EditBody, k.Workflows},
+		{k.Agent, k.Agents, k.EditBody, k.Workflows, k.AddToWorkflow},
 		{k.NewOp, k.Env, k.Contracts, k.Reload, k.Help, k.Quit},
 	}
 	if m.focus == PaneSpecs {
-		return bindingSet{short: []key.Binding{k.Find, k.Send, k.Move, k.CaseNav, k.Edit, k.Agent, k.Help}, full: full}
+		return bindingSet{short: []key.Binding{k.Find, k.Send, k.Move, k.CaseNav, k.Edit, k.Agent, k.AddToWorkflow, k.Help}, full: full}
 	}
 	return bindingSet{short: []key.Binding{k.Find, k.Scroll, k.Pages, k.CaseNav, k.NextPane, k.Send, k.Help}, full: full}
 }
@@ -45,7 +45,7 @@ func helpBinding(keys, desc string) key.Binding {
 func (m Model) workflowHelp() bindingSet {
 	switch m.workflows.level {
 	case wfLevelSteps:
-		return workflowStepsHelp()
+		return workflowStepsHelp(m.workflows.stepMode)
 	case wfLevelRun:
 		return workflowRunHelp(m.workflows.busy())
 	default:
@@ -65,6 +65,12 @@ func workflowListHelp(mode wfListMode) bindingSet {
 			helpBinding("y", "delete"),
 			helpBinding("n", "cancel"),
 		}}
+	case wfModePick:
+		return bindingSet{short: []key.Binding{
+			helpBinding("↑↓", "move"),
+			helpBinding("enter", "add"),
+			helpBinding("esc", "cancel"),
+		}}
 	default:
 		return bindingSet{short: []key.Binding{
 			helpBinding("↑↓", "move"),
@@ -78,13 +84,29 @@ func workflowListHelp(mode wfListMode) bindingSet {
 	}
 }
 
-func workflowStepsHelp() bindingSet {
-	return bindingSet{short: []key.Binding{
-		helpBinding("↑↓", "move"),
-		helpBinding("r", "run"),
-		helpBinding("o", "editor"),
-		helpBinding("esc", "back"),
-	}}
+func workflowStepsHelp(mode wfStepMode) bindingSet {
+	switch mode {
+	case wfStepEditing:
+		return bindingSet{short: []key.Binding{
+			helpBinding("ctrl+s", "save"),
+			helpBinding("esc", "discard"),
+		}}
+	case wfStepConfirmDelete:
+		return bindingSet{short: []key.Binding{
+			helpBinding("y", "delete"),
+			helpBinding("n", "cancel"),
+		}}
+	default:
+		return bindingSet{short: []key.Binding{
+			helpBinding("↑↓", "move"),
+			helpBinding("e", "edit"),
+			helpBinding("K/J", "reorder"),
+			helpBinding("d", "delete"),
+			helpBinding("r", "run"),
+			helpBinding("o", "editor"),
+			helpBinding("esc", "back"),
+		}}
+	}
 }
 
 func workflowRunHelp(running bool) bindingSet {
