@@ -449,3 +449,31 @@ func TestLargeIntegerIsSentUnchanged(t *testing.T) {
 		t.Fatalf("server body = %q, want exact integer", got)
 	}
 }
+
+func TestSaveAsCaseKeepsSavedCookieHeader(t *testing.T) {
+	rec := newRecorder(t)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "c.yaml", `openapi: "3.1.0"
+info: {title: C, version: "1"}
+x-rio-owned: true
+servers: [{url: ` + rec.srv.URL + `}]
+paths:
+  /c:
+    get:
+      operationId: c
+      parameters:
+        - {name: Cookie, in: header, examples: {saved: {value: session=abc}}}
+      responses:
+        "200": {description: ok}
+`)
+	m := initLoadedModel(t, tui.NewModelWith(tui.WithSpecsDir(dir), tui.WithExecutor(core.NewHTTPExecutor(5*time.Second))), 140, 40)
+
+	m = pressR(m, 'e')
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+	m = drainCmds(m, cmd)
+	sendSelected(m)
+
+	if got := rec.last(t).Headers.Get("Cookie"); got != "session=abc" {
+		t.Fatalf("Cookie = %q, want saved header", got)
+	}
+}

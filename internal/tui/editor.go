@@ -97,7 +97,10 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 	extraVal := applyParamOverrides(params, opts.Params)
 	extraParams := newSingleInput("key=value, key2=value2 (optional)", extraVal)
 
-	if _, typed := opts.Headers["Cookie"]; !typed {
+	cookieFromParams := slices.ContainsFunc(params, func(pf paramField) bool {
+		return pf.in == openapi.ParamInCookie && pf.input.Value() != ""
+	})
+	if _, typed := opts.Headers["Cookie"]; !typed && cookieFromParams {
 		delete(req.Headers, "Cookie")
 	}
 	headersVal := initialHeadersValue(entry.Operation, activeExample, req.Headers, resolveErr == nil)
