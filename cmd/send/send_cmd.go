@@ -79,6 +79,26 @@ func NewCommand(opts Options) *cobra.Command {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := opts.WorkDir
+			if dir == "" {
+				var err error
+				dir, err = os.Getwd()
+				if err != nil {
+					return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
+				}
+			}
+
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+
+			if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
+				if _, _, loadErr := cli.LoadDocument(ctx, dir, args[0]); errors.Is(loadErr, cli.ErrLegacySpecFormat) {
+					return classifyLoadError(jsonOutput, args[0], loadErr)
+				}
+			}
+
 			docPath, selector, err := parseSendArgs(args, jsonOutput)
 			if err != nil {
 				return err
@@ -95,19 +115,6 @@ func NewCommand(opts Options) *cobra.Command {
 			}
 
 			body, hasBody := parseBodyOverride(bodyOverride, cmd.Flags().Changed("body"))
-
-			dir := opts.WorkDir
-			if dir == "" {
-				dir, err = os.Getwd()
-				if err != nil {
-					return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
-				}
-			}
-
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
 
 			doc, relPath, err := cli.LoadDocument(ctx, dir, docPath)
 			if err != nil {

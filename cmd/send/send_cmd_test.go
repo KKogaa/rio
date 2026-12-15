@@ -435,36 +435,45 @@ func TestSendRejectsLegacyRioSpecWithConvertHint(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "old.json"), fmt.Sprintf(`{"name":"Old Spec","method":"GET","url":%q}`, srv.URL))
 
-	for _, jsonMode := range []bool{false, true} {
-		args := []string{"old.json", "Old Spec"}
-		if jsonMode {
-			args = append(args, "--json")
-		}
-		cmd := send.NewCommand(send.Options{
-			WorkDir:  dir,
-			Executor: core.NewHTTPExecutorWithClient(srv.Client()),
-		})
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetErr(&bytes.Buffer{})
-		cmd.SetArgs(args)
+	cases := []struct {
+		name     string
+		args     []string
+		jsonMode bool
+	}{
+		{name: "single arg plain", args: []string{"old.json"}, jsonMode: false},
+		{name: "single arg json", args: []string{"old.json", "--json"}, jsonMode: true},
+		{name: "two args plain", args: []string{"old.json", "Old Spec"}, jsonMode: false},
+		{name: "two args json", args: []string{"old.json", "Old Spec", "--json"}, jsonMode: true},
+	}
 
-		err := cmd.Execute()
-		if err == nil {
-			t.Fatalf("jsonMode=%v: expected error for legacy rio JSON spec", jsonMode)
-		}
-		if !strings.Contains(err.Error(), "rio convert") {
-			t.Fatalf("jsonMode=%v: expected error to point to rio convert, got %q", jsonMode, err.Error())
-		}
-		if jsonMode {
-			var payload cli.ErrorPayload
-			if unmarshalErr := json.Unmarshal([]byte(err.Error()), &payload); unmarshalErr != nil {
-				t.Fatalf("expected valid JSON error, got %q: %v", err.Error(), unmarshalErr)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := send.NewCommand(send.Options{
+				WorkDir:  dir,
+				Executor: core.NewHTTPExecutorWithClient(srv.Client()),
+			})
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(tc.args)
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for legacy rio JSON spec")
 			}
-			if payload.Error.Kind != cli.ErrKindLegacySpecFormat {
-				t.Fatalf("expected kind %q, got %q", cli.ErrKindLegacySpecFormat, payload.Error.Kind)
+			if !strings.Contains(err.Error(), "rio convert") {
+				t.Fatalf("expected error to point to rio convert, got %q", err.Error())
 			}
-		}
+			if tc.jsonMode {
+				var payload cli.ErrorPayload
+				if unmarshalErr := json.Unmarshal([]byte(err.Error()), &payload); unmarshalErr != nil {
+					t.Fatalf("expected valid JSON error, got %q: %v", err.Error(), unmarshalErr)
+				}
+				if payload.Error.Kind != cli.ErrKindLegacySpecFormat {
+					t.Fatalf("expected kind %q, got %q", cli.ErrKindLegacySpecFormat, payload.Error.Kind)
+				}
+			}
+		})
 	}
 
 	if hits.Load() != 0 {

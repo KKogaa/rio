@@ -150,6 +150,7 @@ paths:
 			{args: []string{"send", "api/demo.yaml", "unknownOp", "--json"}, kind: cli.ErrKindOperationNotFound},
 			{args: []string{"send", "api/demo.yaml", "needsParam", "--json"}, kind: cli.ErrKindMissingParameter},
 			{args: []string{"send", "no_server.yaml", "ping", "--json"}, kind: cli.ErrKindMissingServerURL},
+			{args: []string{"send", "legacy.json", "--json"}, kind: cli.ErrKindLegacySpecFormat},
 			{args: []string{"send", "legacy.json", "Legacy", "--json"}, kind: cli.ErrKindLegacySpecFormat},
 			{args: []string{"send", "broken.json", "getUser", "--json"}, kind: cli.ErrKindInvalidSpec},
 			{args: []string{"send", "unreachable.yaml", "getUser", "--json"}, kind: "network"},
