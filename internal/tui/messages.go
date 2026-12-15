@@ -28,20 +28,6 @@ type AgentHandoffResultMsg struct {
 	Mode        HandoffMode
 	Harness     string
 	ContextFile string
-	Err         error
-}
-
-type agentHandoffReadyMsg struct {
-	Harness     string
-	Binary      string
-	Args        []string
-	Dir         string
-	ContextFile string
-	SelectedKey string
-}
-
-type AgentHandoffExitedMsg struct {
-	Harness     string
-	SelectedKey string
+	Session     AgentSession
 	Err         error
 }
