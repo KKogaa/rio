@@ -17,6 +17,7 @@ const (
 	ErrKindCanceled        ErrorKind = "canceled"
 
 	ErrKindSessionsUnsupported ErrorKind = "sessions_unsupported"
+	ErrKindNoInteractive       ErrorKind = "no_interactive_command"
 )
 
 var ErrSessionsUnsupported = errors.New("sessions not supported")

@@ -15,6 +15,8 @@ type HarnessConfig struct {
 	StreamFormat StreamFormat `json:"stream_format,omitempty"`
 	StreamArgs   []string     `json:"stream_args,omitempty"`
 	ResumeArgs   []string     `json:"resume_args,omitempty"`
+
+	InteractiveArgs []string `json:"interactive_args,omitempty"`
 }
 
 type RunResult struct {

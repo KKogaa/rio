@@ -561,3 +561,68 @@ func TestDefaultExecSubprocessPath(t *testing.T) {
 	}
 }
 
+
+func TestInteractiveArgsPresetsOverridesAndRender(t *testing.T) {
+	want := map[string][]string{
+		"claude":   {"{{prompt}}"},
+		"copilot":  {"-i", "{{prompt}}"},
+		"opencode": {"--prompt", "{{prompt}}"},
+		"codex":    {"{{prompt}}"},
+		"agy":      {"-i", "{{prompt}}"},
+	}
+	for _, p := range BuiltinPresets() {
+		if !slices.Equal(p.InteractiveArgs, want[p.Name]) {
+			t.Errorf("%s InteractiveArgs = %v, want %v", p.Name, p.InteractiveArgs, want[p.Name])
+		}
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Harnesses["claude"] = config.HarnessEntry{InteractiveArgs: []string{"--ctx", "{{context_file}}"}}
+	cfg.Harnesses["codex"] = config.HarnessEntry{InteractiveArgs: []string{}}
+	cfg.Harnesses["custom"] = config.HarnessEntry{Command: "x"}
+	got := map[string]HarnessConfig{}
+	for _, h := range ResolveHarnesses(cfg) {
+		got[h.Name] = h
+	}
+	if !slices.Equal(got["claude"].InteractiveArgs, []string{"--ctx", "{{context_file}}"}) {
+		t.Errorf("claude override = %v", got["claude"].InteractiveArgs)
+	}
+	if len(got["codex"].InteractiveArgs) != 0 {
+		t.Errorf("codex should be disabled by empty override, got %v", got["codex"].InteractiveArgs)
+	}
+	if !slices.Equal(got["opencode"].InteractiveArgs, want["opencode"]) {
+		t.Errorf("opencode default lost: %v", got["opencode"].InteractiveArgs)
+	}
+	if len(got["custom"].InteractiveArgs) != 0 {
+		t.Errorf("custom harness should have no interactive args")
+	}
+
+	rendered, err := RenderInteractiveCommand(HarnessConfig{
+		Name: "h", Command: "bin",
+		InteractiveArgs: []string{"--p={{prompt}}", "{{context_file}}", "{{workdir}}"},
+	}, "do it", "/ctx.md", "/wd")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if rendered.Binary != "bin" || rendered.UseStdin || rendered.Stdin != "" {
+		t.Errorf("unexpected rendered %+v", rendered)
+	}
+	if !slices.Equal(rendered.Args, []string{"--p=do it", "/ctx.md", "/wd"}) {
+		t.Errorf("args = %v", rendered.Args)
+	}
+
+	cases := map[string]struct {
+		cfg  HarnessConfig
+		kind ErrorKind
+	}{
+		"no interactive": {HarnessConfig{Name: "h", Command: "bin"}, ErrKindNoInteractive},
+		"empty command":  {HarnessConfig{Name: "h", InteractiveArgs: []string{"x"}}, ErrKindInvalidConfig},
+	}
+	for name, c := range cases {
+		_, err := RenderInteractiveCommand(c.cfg, "p", "f", "w")
+		var ae *AgentError
+		if !errors.As(err, &ae) || ae.Kind != c.kind {
+			t.Errorf("%s: err = %v, want kind %s", name, err, c.kind)
+		}
+	}
+}

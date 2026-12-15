@@ -108,3 +108,24 @@ func TestLoadMCPConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadInteractiveArgs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	content := `{"harnesses": {"a": {"command": "a", "interactive_args": ["-i", "{{prompt}}"]}, "b": {"command": "b", "interactive_args": []}, "c": {"command": "c"}}}`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Harnesses["a"].InteractiveArgs; len(got) != 2 || got[0] != "-i" {
+		t.Errorf("a = %v", got)
+	}
+	if got := cfg.Harnesses["b"].InteractiveArgs; got == nil || len(got) != 0 {
+		t.Errorf("b should be explicit empty, got %#v", got)
+	}
+	if got := cfg.Harnesses["c"].InteractiveArgs; got != nil {
+		t.Errorf("c should be nil, got %#v", got)
+	}
+}
