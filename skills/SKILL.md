@@ -40,6 +40,14 @@ description: Use the rio CLI to list, send, create, convert, detect, and generat
   rio generate --file api.yaml --json
   rio generate --file api.yaml --operation getUser --output api.rio.yaml --json
   ```
+- **Run multi-step workflows across projects** (format: `references/workflow-format.md`)
+  ```bash
+  rio workflow list --json
+  rio workflow run user-lifecycle --var username=demo --json
+  rio workflow run ./flows/smoke.yaml --json
+  rio workflow new smoke --project ./api --operation getUser
+  ```
+  `run` exits 1 when a step fails and still prints the full result. `--dir` picks another workflows directory.
 - **Inspect configured AI agent harnesses**
   ```bash
   rio agents list --json

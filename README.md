@@ -82,6 +82,19 @@ parameters:
 
 `rio send openapi.yaml getUser --example admin` sends `GET /users/1`.
 
+## Workflows
+
+A workflow runs several operations in order, possibly from different projects, and passes values from one response into later requests. Each one is a YAML file in `$XDG_DATA_HOME/rio/workflows` (override with `workflows_dir` in the config or `--dir`).
+
+```bash
+rio workflow new smoke --project ./api --operation login   # one-step file to edit
+rio workflow list
+rio workflow run smoke --var username=demo                 # by name
+rio workflow run ./flows/smoke.yaml --json                 # or from a file
+```
+
+`run` prints one line per step, or the full result with `--json`, and exits 1 when a step fails. See the [workflow format](skills/references/workflow-format.md).
+
 ## Use rio from an AI agent (MCP)
 
 `rio mcp [document]` runs a stdio [MCP](https://modelcontextprotocol.io) server named `rio`, so an agent can list, preview, send and save operations without shelling out. It serves the documents under `--dir` (default: `specs_dir` from the config), or only `[document]` and its `.rio.yaml` companion when one is given.
