@@ -6,9 +6,10 @@ import (
 )
 
 const (
-	placeholderPrompt  = "{{prompt}}"
-	placeholderWorkdir = "{{workdir}}"
-	placeholderSession = "{{session}}"
+	placeholderPrompt      = "{{prompt}}"
+	placeholderWorkdir     = "{{workdir}}"
+	placeholderSession     = "{{session}}"
+	placeholderContextFile = "{{context_file}}"
 )
 
 type RenderedCommand struct {
@@ -62,4 +63,34 @@ func renderArgs(cfg HarnessConfig, argv []string, vars templateVars) (RenderedCo
 		rendered.UseStdin = true
 	}
 	return rendered, nil
+}
+
+func RenderInteractiveCommand(cfg HarnessConfig, prompt, contextFile, workdir string) (RenderedCommand, error) {
+	command := strings.TrimSpace(cfg.Command)
+	if command == "" {
+		return RenderedCommand{}, &AgentError{
+			Kind:    ErrKindInvalidConfig,
+			Harness: cfg.Name,
+			Message: fmt.Sprintf("harness %q has an empty command", cfg.Name),
+		}
+	}
+	if len(cfg.InteractiveArgs) == 0 {
+		return RenderedCommand{}, &AgentError{
+			Kind:    ErrKindNoInteractive,
+			Harness: cfg.Name,
+			Binary:  command,
+			Message: fmt.Sprintf("harness %q has no interactive_args", cfg.Name),
+		}
+	}
+
+	replacer := strings.NewReplacer(
+		placeholderPrompt, prompt,
+		placeholderContextFile, contextFile,
+		placeholderWorkdir, workdir,
+	)
+	args := make([]string, len(cfg.InteractiveArgs))
+	for i, arg := range cfg.InteractiveArgs {
+		args[i] = replacer.Replace(arg)
+	}
+	return RenderedCommand{Binary: command, Args: args}, nil
 }

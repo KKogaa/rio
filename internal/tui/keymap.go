@@ -11,6 +11,7 @@ type KeyMap struct {
 	Edit          key.Binding
 	Server        key.Binding
 	NewOp         key.Binding
+	Agent         key.Binding
 	PrevExample   key.Binding
 	NextExample   key.Binding
 	NextPane      key.Binding
@@ -58,6 +59,10 @@ func DefaultKeyMap() KeyMap {
 		NewOp: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "new"),
+		),
+		Agent: key.NewBinding(
+			key.WithKeys("a"),
+			key.WithHelp("a", "agent"),
 		),
 		PrevExample: key.NewBinding(
 			key.WithKeys("["),
@@ -112,7 +117,7 @@ func DefaultKeyMap() KeyMap {
 
 func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{
-		k.Up, k.Down, k.Send, k.Edit, k.Server, k.NewOp, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
+		k.Up, k.Down, k.Send, k.Edit, k.Server, k.NewOp, k.Agent, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
 	}
 }
 
@@ -120,7 +125,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown},
 		{k.Send, k.Edit, k.Server, k.NewOp, k.Contracts, k.Cancel},
-		{k.PrevExample, k.NextExample, k.Reload, k.NextPane},
+		{k.Agent, k.PrevExample, k.NextExample, k.Reload, k.NextPane},
 		{k.PrevPane, k.FocusSpecs, k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
 	}
 }

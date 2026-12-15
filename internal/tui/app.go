@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Option func(*Model)
@@ -83,6 +85,11 @@ type Model struct {
 	serverPrompt     *serverPrompt
 	sessionServers   map[string]string
 	quitting         bool
+	documents        []DocumentGroup
+	statusMsg        string
+	statusIsErr      bool
+	handoffDeps      HandoffDeps
+	handoffFiles     *handoffTracker
 }
 
 func NewModel() Model {
@@ -119,6 +126,8 @@ func NewModelWith(opts ...Option) Model {
 		selectedExamples: map[string]string{},
 		results:          map[string]specResult{},
 		sessionServers:   map[string]string{},
+		handoffDeps:      defaultHandoffDeps(),
+		handoffFiles:     &handoffTracker{},
 	}
 
 	for _, opt := range opts {
@@ -210,7 +219,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case SpecsLoadedMsg:
 		m.loadingSpecs = false
+		m.documents = msg.Documents
 		if msg.Err != nil {
+			m.documents = nil
 			m.specList.SetError(msg.Err)
 		} else {
 			m.specList.SetDocuments(msg.Documents, msg.SelectSpecName)
@@ -242,6 +253,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case CaseSavedMsg:
 		return m.handleCaseSaved(msg)
+
+	case AgentHandoffResultMsg:
+		text, isErr := handoffStatus(msg.Harness, msg.Mode, msg.Err)
+		m.setStatus(text, isErr)
+		return m, nil
+
+	case agentHandoffReadyMsg:
+		cmd := exec.Command(msg.Binary, msg.Args...)
+		cmd.Dir = msg.Dir
+		return m, m.handoffDeps.ExecProcess(cmd, func(err error) tea.Msg {
+			return AgentHandoffExitedMsg{Harness: msg.Harness, SelectedKey: msg.SelectedKey, Err: err}
+		})
+
+	case AgentHandoffExitedMsg:
+		return m.handleAgentExited(msg)
 
 	case OperationAddedMsg:
 		return m.handleOperationAdded(msg)
@@ -287,14 +313,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if !key.Matches(msg, m.keys.Help, m.keys.Cancel) {
+		m.clearStatus()
+	}
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		m.cancelActiveRun()
 		m.contractsView.Cancel()
-		m.quitting = true
-		return m, tea.Quit
+		return m, m.quit()
 
 	case key.Matches(msg, m.keys.Cancel):
+		m.clearStatus()
 		if m.inFlight {
 			activeKey := m.activeKey
 			m.cancelActiveRun()
@@ -361,6 +390,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.NewOp):
 		return m.openNewOpEditor()
+
+	case key.Matches(msg, m.keys.Agent):
+		return m, m.agentHandoffCmd()
 	}
 
 	return m.routeFocusedKey(msg)
@@ -502,7 +534,7 @@ func (m *Model) clearInFlight() {
 }
 
 func (m *Model) applyLayout(width, height int) {
-	m.layout = ComputeLayout(width, height, m.help.ShowAll)
+	m.layout = computeLayout(width, height, m.help.ShowAll, m.statusMsg != "")
 	m.help.Width = width
 	if m.editor != nil {
 		m.editor.SetSize(width, max(height-m.layout.HeaderHeight-1, 8))
@@ -622,7 +654,10 @@ func (m Model) View() string {
 	}
 
 	helpView := m.styles.HelpBar.Render(m.help.View(m.keys))
-	return lipgloss.JoinVertical(lipgloss.Left, header, body, helpView)
+	if m.statusMsg == "" {
+		return lipgloss.JoinVertical(lipgloss.Left, header, body, helpView)
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, header, body, m.renderStatus(), helpView)
 }
 
 func (m Model) renderHeader() string {
@@ -692,8 +727,7 @@ func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		m.cancelActiveRun()
-		m.quitting = true
-		return m, tea.Quit
+		return m, m.quit()
 	case tea.KeyEsc:
 		m.editor = nil
 		return m, nil
@@ -770,9 +804,102 @@ func Run(opts ...tea.ProgramOption) error {
 	programOpts = append(programOpts, tea.WithAltScreen())
 	programOpts = append(programOpts, opts...)
 
-	p := tea.NewProgram(NewModel(), programOpts...)
+	model := NewModel()
+	defer model.Cleanup()
+	p := tea.NewProgram(model, programOpts...)
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("run tui: %w", err)
 	}
 	return nil
+}
+
+func (m Model) agentHandoffCmd() tea.Cmd {
+	in := HandoffInput{SpecsDir: m.specsDir, Documents: m.documents}
+	selectedKey := ""
+	if entry, ok := m.specList.Selected(); ok {
+		example := m.activeExample(entry)
+		in.Selected = &entry
+		in.Example = example
+		in.Resolve = m.resolveOptions(entry, example)
+		in.Result = m.handoffResult(entry, example)
+		selectedKey = entry.Key()
+	}
+	return prepareAgentHandoffCmd(handoffRequest{
+		cfg:      m.cfg,
+		deps:     m.handoffDeps,
+		tracker:  m.handoffFiles,
+		input:    in,
+		specsDir: m.specsDir,
+		selected: selectedKey,
+	})
+}
+
+func (m Model) handoffResult(entry OperationEntry, example string) *HandoffResult {
+	res, ok := m.results[resultKey(entry, example)]
+	if !ok {
+		return nil
+	}
+	out := &HandoffResult{Err: res.err, Cancelled: res.cancelled}
+	if res.hasResponse {
+		resp := res.response
+		out.Response = &resp
+	}
+	return out
+}
+
+func (m Model) handleAgentExited(msg AgentHandoffExitedMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		m.setStatus(fmt.Sprintf("Agent %q exited with error: %v", msg.Harness, msg.Err), true)
+	} else {
+		m.setStatus(fmt.Sprintf("Returned from %s — reloaded documents", msg.Harness), false)
+	}
+	m.loadingSpecs = true
+	return m, m.ReloadSpecsCmd(msg.SelectedKey)
+}
+
+func (m *Model) setStatus(text string, isErr bool) {
+	hadStatus := m.statusMsg != ""
+	m.statusMsg = text
+	m.statusIsErr = isErr
+	m.relayoutForStatus(hadStatus)
+}
+
+func (m *Model) clearStatus() {
+	if m.statusMsg == "" {
+		return
+	}
+	m.statusMsg = ""
+	m.statusIsErr = false
+	m.relayoutForStatus(true)
+}
+
+func (m *Model) relayoutForStatus(hadStatus bool) {
+	if hadStatus == (m.statusMsg != "") {
+		return
+	}
+	if m.layout.Width > 0 && m.layout.Height > 0 {
+		m.applyLayout(m.layout.Width, m.layout.Height)
+	}
+}
+
+func (m Model) renderStatus() string {
+	style := m.styles.Muted
+	if m.statusIsErr {
+		style = m.styles.ErrorTitle
+	}
+	return style.Render(ansi.Truncate(m.statusMsg, m.layout.Width, "…"))
+}
+
+func (m Model) StatusMessage() string {
+	return m.statusMsg
+}
+
+func (m Model) Cleanup() {
+	m.handoffFiles.Cleanup()
+}
+
+func (m *Model) quit() tea.Cmd {
+	m.quitting = true
+	m.Cleanup()
+	return tea.Quit
 }

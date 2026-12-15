@@ -11,42 +11,47 @@ var builtinPresetOrder = []string{"claude", "copilot", "opencode", "codex", "agy
 
 var builtinPresetMap = map[string]HarnessConfig{
 	"claude": {
-		Name:    "claude",
-		Command: "claude",
-		Args:    []string{"-p", "{{prompt}}"},
-		MCPArgs: []string{"--mcp-config", "{{mcp_config}}", "--allowedTools", "mcp__rio__*"},
+		Name:            "claude",
+		Command:         "claude",
+		Args:            []string{"-p", "{{prompt}}"},
+		MCPArgs:         []string{"--mcp-config", "{{mcp_config}}", "--allowedTools", "mcp__rio__*"},
+		InteractiveArgs: []string{"{{prompt}}"},
 
 		StreamFormat: StreamFormatClaude,
 		StreamArgs:   []string{"-p", "{{prompt}}", "--output-format", "stream-json", "--verbose"},
 		ResumeArgs:   []string{"-p", "--resume", "{{session}}", "{{prompt}}", "--output-format", "stream-json", "--verbose"},
 	},
 	"copilot": {
-		Name:    "copilot",
-		Command: "copilot",
-		Args:    []string{"-p", "{{prompt}}"},
+		Name:            "copilot",
+		Command:         "copilot",
+		Args:            []string{"-p", "{{prompt}}"},
+		InteractiveArgs: []string{"-i", "{{prompt}}"},
 	},
 	"opencode": {
-		Name:    "opencode",
-		Command: "opencode",
-		Args:    []string{"run", "{{prompt}}"},
+		Name:            "opencode",
+		Command:         "opencode",
+		Args:            []string{"run", "{{prompt}}"},
+		InteractiveArgs: []string{"--prompt", "{{prompt}}"},
 
 		StreamFormat: StreamFormatOpenCode,
 		StreamArgs:   []string{"run", "--format", "json", "{{prompt}}"},
 		ResumeArgs:   []string{"run", "--format", "json", "--session", "{{session}}", "{{prompt}}"},
 	},
 	"codex": {
-		Name:    "codex",
-		Command: "codex",
-		Args:    []string{"exec", "{{prompt}}"},
+		Name:            "codex",
+		Command:         "codex",
+		Args:            []string{"exec", "{{prompt}}"},
+		InteractiveArgs: []string{"{{prompt}}"},
 
 		StreamFormat: StreamFormatCodex,
 		StreamArgs:   []string{"exec", "--json", "{{prompt}}"},
 		ResumeArgs:   []string{"exec", "--json", "resume", "{{session}}", "{{prompt}}"},
 	},
 	"agy": {
-		Name:    "agy",
-		Command: "agy",
-		Args:    []string{"-p", "{{prompt}}"},
+		Name:            "agy",
+		Command:         "agy",
+		Args:            []string{"-p", "{{prompt}}"},
+		InteractiveArgs: []string{"-i", "{{prompt}}"},
 	},
 }
 
@@ -144,6 +149,9 @@ func applyHarnessEntry(base HarnessConfig, name string, entry config.HarnessEntr
 	if entry.MCPArgs != nil {
 		h.MCPArgs = slices.Clone(entry.MCPArgs)
 	}
+	if entry.InteractiveArgs != nil {
+		h.InteractiveArgs = slices.Clone(entry.InteractiveArgs)
+	}
 	return h
 }
 
@@ -160,6 +168,9 @@ func cloneHarnessConfig(h HarnessConfig) HarnessConfig {
 	}
 	if h.ResumeArgs != nil {
 		cloned.ResumeArgs = slices.Clone(h.ResumeArgs)
+	}
+	if h.InteractiveArgs != nil {
+		cloned.InteractiveArgs = slices.Clone(h.InteractiveArgs)
 	}
 	return cloned
 }
