@@ -93,6 +93,13 @@ func TestFinderActionRunsDetect(t *testing.T) {
 	}
 }
 
+func TestFinderActionOpensAgentWindows(t *testing.T) {
+	m := enter(openFinder(t, newFinderModel(t, 130, 36), "agent windows"))
+	if m.FinderOpen() || !strings.Contains(m.View(), "No agent windows yet") {
+		t.Fatalf("expected agent windows view:\n%s", m.View())
+	}
+}
+
 func TestFinderEmptyAndNoDocsStates(t *testing.T) {
 	m := openFinder(t, newFinderModel(t, 130, 36), "zzzqq")
 	if !strings.Contains(m.View(), "No matches for") {
