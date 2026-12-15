@@ -81,7 +81,14 @@ func (r *Registry) detectAll(ctx context.Context, target string) (DetectResult, 
 	combined := DetectResult{
 		Endpoints: make([]Endpoint, 0),
 	}
+	httpTarget := isHTTPTarget(target)
 	for _, name := range r.Sources() {
+		if name == SourceLive && !httpTarget {
+			continue
+		}
+		if name == SourceFiles && httpTarget {
+			continue
+		}
 		res, err := runDetector(ctx, r.detectors[name], target)
 		if err != nil {
 			return DetectResult{}, err
@@ -90,6 +97,11 @@ func (r *Registry) detectAll(ctx context.Context, target string) (DetectResult, 
 		combined.Warnings = append(combined.Warnings, res.Warnings...)
 	}
 	return combined, nil
+}
+
+func isHTTPTarget(target string) bool {
+	lower := strings.ToLower(strings.TrimSpace(target))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
 func runDetector(ctx context.Context, detector Detector, target string) (DetectResult, error) {

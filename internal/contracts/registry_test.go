@@ -55,8 +55,7 @@ func TestRegistryAutoAggregatesRegisteredDetectors(t *testing.T) {
 	dir := t.TempDir()
 	writeFixture(t, dir, "openapi.yaml", "openapi: \"3.0.0\"\npaths:\n  /local:\n    get: {}\n")
 
-	reg := contracts.NewRegistry()
-	reg.Register(contracts.SourceFiles, contracts.NewFileDetector())
+	reg := contracts.NewDefaultRegistry()
 	reg.Register("custom", stubDetector{
 		endpoints: []contracts.Endpoint{
 			{Method: "POST", Path: "/custom", Source: contracts.SourceAgent},

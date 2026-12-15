@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -158,6 +159,9 @@ func (d *LiveDetector) tryFetchSpec(ctx context.Context, fetchURL, origin, fallb
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return probeOutcome{reason: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
+	if mediaType, ok := htmlContentType(resp.Header.Get("Content-Type")); ok {
+		return probeOutcome{reason: fmt.Sprintf("unexpected content-type %s", mediaType)}
+	}
 
 	data, err := readLimitedBody(resp.Body, d.maxBodySize())
 	if err != nil {
@@ -274,6 +278,22 @@ func readLimitedBody(r io.Reader, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("response body exceeds maximum size of %d bytes", limit)
 	}
 	return data, nil
+}
+
+func htmlContentType(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		mediaType = strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+	}
+	switch strings.ToLower(mediaType) {
+	case "text/html", "application/xhtml+xml":
+		return strings.ToLower(mediaType), true
+	default:
+		return "", false
+	}
 }
 
 func formatAttemptsError(baseURL string, attempts []probeAttempt) error {

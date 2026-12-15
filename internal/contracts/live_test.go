@@ -258,8 +258,8 @@ func TestLiveDetectorSkipsHTMLAndReportsAllAttemptedPathsOnFailure(t *testing.T)
 	t.Run("skips 200 HTML response and finds next valid path", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/openapi.json" {
-				w.Header().Set("Content-Type", "text/html")
-				_, _ = w.Write([]byte("<!doctype html><html><body>Not API docs</body></html>"))
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte("<!doctype html>\n<html>\n<head><title>App: Home</title><style>body { color: red; }</style></head>\n<body><a href=\"https://example.com\">Not API docs</a></body>\n</html>"))
 				return
 			}
 			if r.URL.Path == "/v3/api-docs" {
