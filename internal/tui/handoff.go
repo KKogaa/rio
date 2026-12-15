@@ -117,15 +117,11 @@ func buildDocumentContext(hc HandoffContext, in HandoffInput) HandoffContext {
 	hc.SpecsDir = absPath(in.SpecsDir)
 	hc.Documents = make([]HandoffDocument, 0, len(in.Documents))
 	for _, doc := range in.Documents {
-		ops := make([]HandoffOperation, 0, len(doc.Operations))
-		for _, op := range doc.Operations {
-			ops = append(ops, handoffOperation(op))
-		}
 		hc.Documents = append(hc.Documents, HandoffDocument{
 			Path:       absPath(doc.Path),
 			Label:      doc.Label,
 			Owned:      doc.Owned,
-			Operations: ops,
+			Operations: handoffOperations(doc.Operations),
 		})
 	}
 	if len(hc.Documents) == 1 {
@@ -169,6 +165,14 @@ func buildOperationContext(hc HandoffContext, in HandoffInput) HandoffContext {
 		hc.Response = handoffResponse(*in.Result.Response)
 	}
 	return hc
+}
+
+func handoffOperations(ops []openapi.Operation) []HandoffOperation {
+	out := make([]HandoffOperation, 0, len(ops))
+	for _, op := range ops {
+		out = append(out, handoffOperation(op))
+	}
+	return out
 }
 
 func handoffOperation(op openapi.Operation) HandoffOperation {
