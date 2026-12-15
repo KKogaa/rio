@@ -15,6 +15,7 @@ type KeyMap struct {
 	Agent         key.Binding
 	Agents        key.Binding
 	Env           key.Binding
+	Workflows     key.Binding
 	PrevExample   key.Binding
 	NextExample   key.Binding
 	NextPane      key.Binding
@@ -84,6 +85,10 @@ func DefaultKeyMap() KeyMap {
 		Env: key.NewBinding(
 			key.WithKeys("E"),
 			key.WithHelp("E", "environments"),
+		),
+		Workflows: key.NewBinding(
+			key.WithKeys("W"),
+			key.WithHelp("W", "workflows"),
 		),
 		PrevExample: key.NewBinding(
 			key.WithKeys("left", "h", "["),

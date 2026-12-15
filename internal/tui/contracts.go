@@ -21,6 +21,7 @@ type viewMode int
 const (
 	viewWorkbench viewMode = iota
 	viewContracts
+	viewWorkflows
 )
 
 type contractSource int
