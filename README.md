@@ -105,9 +105,11 @@ args = ["mcp"]
 { "mcp": { "rio": { "type": "local", "command": ["rio", "mcp"] } } }
 ```
 
-Tools: `list_operations`, `get_operation` (preview, nothing is sent), `send_operation` (operationId or `METHOD /path`, with example, param, header and body overrides), `get_last_response` and `save_case` (writes to a rio-owned document, or to the `<name>.rio.yaml` companion; the contract is never edited). `document` is required in directory mode and must be inside the served directory.
+Tools: `list_environments` (names, active one and variables, secret values shown as `***`), `list_operations`, `get_operation` (preview, nothing is sent), `send_operation` (operationId or `METHOD /path`, with example, param, header and body overrides), `get_last_response` and `save_case` (writes to a rio-owned document, or to the `<name>.rio.yaml` companion; the contract is never edited). `document` is required in directory mode and must be inside the served directory.
 
-Requests are only sent to the hosts of the document's servers. To send elsewhere, start the server with `--allow-host <host>` (repeatable; `host` or `host:port`) or set `mcp.allowed_hosts` in the rio config. Response bodies are cut at `mcp.max_body_bytes` (default 65536) and flagged with `body_truncated`. Tool failures (unknown operation, missing parameter, transport error) are returned as MCP tool errors and the server keeps running. Stdout carries only MCP frames; logs go to stderr.
+`get_operation` and `send_operation` fill `{{var}}` from the environments made in the TUI for the served directory: the active one, or the one named by `environment`. Unknown variables fail the call and nothing is sent. Secret values are shown as `***` in previews, echoed requests, responses and errors (values shorter than `min_scrubbed_secret_len` are not searched for in responses). Request edits and server overrides saved in the TUI apply too; pass `use_saved_edits: false` to ignore them.
+
+Requests are only sent to the hosts of the document's servers (templated servers are filled from the environment first), and `save_case` only accepts a `server` on those hosts. To send elsewhere, start the server with `--allow-host <host>` (repeatable; `host` or `host:port`) or set `mcp.allowed_hosts` in the rio config. Response bodies are cut at `mcp.max_body_bytes` (default 65536) and flagged with `body_truncated`. Tool failures (unknown operation, missing parameter, transport error) are returned as MCP tool errors and the server keeps running. Stdout carries only MCP frames; logs go to stderr.
 
 ## Create a document
 

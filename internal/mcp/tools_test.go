@@ -71,7 +71,7 @@ paths:
         "200": {description: ok}
 `
 
-type env struct {
+type testEnv struct {
 	root    string
 	api     *httptest.Server
 	apiHits atomic.Int32
@@ -83,9 +83,9 @@ type recorded struct {
 	Method, Path, Query, Trace, Body string
 }
 
-func newEnv(t *testing.T, mutate func(*Options), docs ...string) *env {
+func newEnv(t *testing.T, mutate func(*Options), docs ...string) *testEnv {
 	t.Helper()
-	e := &env{root: t.TempDir()}
+	e := &testEnv{root: t.TempDir()}
 	var other *httptest.Server
 	_ = other
 	e.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,14 +128,14 @@ func newEnv(t *testing.T, mutate func(*Options), docs ...string) *env {
 	return e
 }
 
-func (e *env) writeDoc(t *testing.T, name, serverURL string) {
+func (e *testEnv) writeDoc(t *testing.T, name, serverURL string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(e.root, name), []byte(fmt.Sprintf(testDoc, serverURL)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (e *env) call(t *testing.T, tool string, args map[string]any) *sdk.CallToolResult {
+func (e *testEnv) call(t *testing.T, tool string, args map[string]any) *sdk.CallToolResult {
 	t.Helper()
 	res, err := e.cs.CallTool(context.Background(), &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
@@ -182,7 +182,7 @@ func wantError(t *testing.T, res *sdk.CallToolResult, substrs ...string) {
 	}
 }
 
-func TestListToolsReturnsFiveToolsWithSchemas(t *testing.T) {
+func TestListToolsReturnsSixToolsWithSchemas(t *testing.T) {
 	e := newEnv(t, nil)
 	res, err := e.cs.ListTools(context.Background(), nil)
 	if err != nil {
@@ -195,13 +195,13 @@ func TestListToolsReturnsFiveToolsWithSchemas(t *testing.T) {
 			t.Fatalf("tool %s has no input schema", tool.Name)
 		}
 	}
-	for _, name := range []string{"list_operations", "get_operation", "send_operation", "get_last_response", "save_case"} {
+	for _, name := range []string{"list_operations", "get_operation", "send_operation", "get_last_response", "save_case", "list_environments"} {
 		if !got[name] {
 			t.Fatalf("missing tool %s (got %v)", name, got)
 		}
 	}
-	if len(got) != 5 {
-		t.Fatalf("got %d tools, want 5", len(got))
+	if len(got) != 6 {
+		t.Fatalf("got %d tools, want 6", len(got))
 	}
 }
 

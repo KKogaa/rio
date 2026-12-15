@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"github.com/KKogaa/rio/internal/cli"
 	"github.com/KKogaa/rio/internal/config"
 	riomcp "github.com/KKogaa/rio/internal/mcp"
+	"github.com/KKogaa/rio/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -66,7 +68,18 @@ func NewCommand(opts Options) *cobra.Command {
 				Transport:    opts.Transport,
 				ConfigPath:   resolveConfigPath(configPath),
 				Logger:       slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
+				MinSecretLen: cfg.MinScrubbedSecretLen,
 			}
+			st, err := openStore(cmd.Context())
+			if err != nil {
+				serveOpts.Logger.Warn("environments and saved edits are unavailable", "error", err)
+			}
+			defer func() {
+				if err := st.Close(); err != nil {
+					serveOpts.Logger.Warn("close the local store", "error", err)
+				}
+			}()
+			serveOpts.Store = st
 			if len(args) == 1 {
 				serveOpts.Document = args[0]
 			}
@@ -79,6 +92,14 @@ func NewCommand(opts Options) *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to a rio config file")
 
 	return cmd
+}
+
+func openStore(ctx context.Context) (*store.Store, error) {
+	path, err := store.DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(ctx, path)
 }
 
 func resolveConfigPath(path string) string {

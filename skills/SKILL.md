@@ -63,7 +63,7 @@ See `references/spec-format.md` for document structure, resolution rules, and ow
 
 ## MCP tools
 
-When the `rio` MCP server is registered (`claude mcp add rio -- rio mcp`, Codex `[mcp_servers.rio] command = "rio" args = ["mcp"]`, OpenCode `"mcp": {"rio": {"type": "local", "command": ["rio", "mcp"]}}`), prefer its tools (`mcp__rio__list_operations`, `get_operation`, `send_operation`, `get_last_response`, `save_case`) over the CLI: they return structured results and keep the session alive on errors. Sends are limited to the document's servers; if a send fails with a host error, ask the user to restart the server with `--allow-host` or set `mcp.allowed_hosts`.
+When the `rio` MCP server is registered (`claude mcp add rio -- rio mcp`, Codex `[mcp_servers.rio] command = "rio" args = ["mcp"]`, OpenCode `"mcp": {"rio": {"type": "local", "command": ["rio", "mcp"]}}`), prefer its tools (`mcp__rio__list_environments`, `list_operations`, `get_operation`, `send_operation`, `get_last_response`, `save_case`) over the CLI: they return structured results and keep the session alive on errors. `get_operation` and `send_operation` expand `{{var}}` from the active environment (or `environment`) and apply edits saved in the TUI (`use_saved_edits: false` to skip them). Secret values appear as `***`; if a call reports unknown variables, ask the user to add them in the TUI rather than guessing values. Sends are limited to the document's servers; if a send fails with a host error, ask the user to restart the server with `--allow-host` or set `mcp.allowed_hosts`.
 
 ## Guidelines for Agents
 

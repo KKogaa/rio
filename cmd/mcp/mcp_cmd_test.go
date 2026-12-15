@@ -38,6 +38,7 @@ type frame struct {
 
 func runMCP(t *testing.T, args []string, requests []string, wantIDs ...string) ([]frame, string, string) {
 	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := cmd.NewRootCmd(func() bool { return false }, func() error { return nil })
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -140,8 +141,8 @@ func TestMCPStdoutCarriesOnlyFrames(t *testing.T) {
 	if err := json.Unmarshal(frameByID(t, frames, "2").Result, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 5 {
-		t.Fatalf("tools = %v, want 5", list.Tools)
+	if len(list.Tools) != 6 {
+		t.Fatalf("tools = %v, want 6", list.Tools)
 	}
 	var call struct {
 		IsError bool `json:"isError"`

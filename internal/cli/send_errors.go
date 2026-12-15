@@ -33,7 +33,7 @@ func ClassifyLoadError(jsonOutput bool, docPath string, err error) *CommandError
 	}
 }
 
-func classifyResolveError(jsonOutput bool, doc *openapi.Document, selector string, err error) *CommandError {
+func ClassifyResolveError(jsonOutput bool, doc *openapi.Document, selector string, err error) *CommandError {
 	var opNotFound *openapi.OperationNotFoundError
 	if errors.As(err, &opNotFound) {
 		available := availableOperations(doc)

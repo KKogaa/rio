@@ -54,7 +54,7 @@ func LoadOperation(ctx context.Context, jsonMode bool, dir, document, selector s
 	}
 	op, err := doc.Operation(selector)
 	if err != nil {
-		return nil, "", openapi.Operation{}, classifyResolveError(jsonMode, doc, selector, err)
+		return nil, "", openapi.Operation{}, ClassifyResolveError(jsonMode, doc, selector, err)
 	}
 	return doc, relPath, op, nil
 }
@@ -66,7 +66,7 @@ func PrepareSend(ctx context.Context, jsonMode bool, in SendInput) (PreparedSend
 	}
 	req, err := op.Resolve(in.Resolve)
 	if err != nil {
-		return PreparedSend{}, classifyResolveError(jsonMode, doc, in.Selector, err)
+		return PreparedSend{}, ClassifyResolveError(jsonMode, doc, in.Selector, err)
 	}
 	return PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req}, nil
 }
