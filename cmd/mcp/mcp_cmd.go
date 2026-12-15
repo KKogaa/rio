@@ -1,0 +1,104 @@
+package mcp
+
+import (
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"github.com/KKogaa/rio/internal/cli"
+	"github.com/KKogaa/rio/internal/config"
+	riomcp "github.com/KKogaa/rio/internal/mcp"
+	"github.com/spf13/cobra"
+)
+
+type Options struct {
+	WorkDir    string
+	LoadConfig func(path string) (config.Config, error)
+	Transport  http.RoundTripper
+}
+
+func NewCommand(opts Options) *cobra.Command {
+	var (
+		dir        string
+		configPath string
+		allowHosts []string
+	)
+
+	cmd := &cobra.Command{
+		Use:           "mcp [document]",
+		Short:         "Serve rio operations to AI agents over MCP (stdio)",
+		Args:          cobra.MaximumNArgs(1),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			workDir := opts.WorkDir
+			if workDir == "" {
+				var err error
+				workDir, err = os.Getwd()
+				if err != nil {
+					return cli.NewCommandError(false, cli.ErrKindIO, err.Error(), err)
+				}
+			}
+
+			loadCfg := opts.LoadConfig
+			if loadCfg == nil {
+				loadCfg = defaultLoadConfig
+			}
+			cfg, err := loadCfg(configPath)
+			if err != nil {
+				return err
+			}
+
+			root := dir
+			if root == "" {
+				root = cfg.SpecsDir
+			}
+			if !filepath.IsAbs(root) {
+				root = filepath.Join(workDir, root)
+			}
+
+			serveOpts := riomcp.Options{
+				Root:         filepath.Clean(root),
+				AllowedHosts: append(append([]string{}, cfg.MCP.AllowedHosts...), allowHosts...),
+				MaxBodyBytes: cfg.MCP.MaxBodyBytes,
+				Timeout:      cfg.Timeout,
+				Transport:    opts.Transport,
+				ConfigPath:   resolveConfigPath(configPath),
+				Logger:       slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
+			}
+			if len(args) == 1 {
+				serveOpts.Document = args[0]
+			}
+			return riomcp.Serve(cmd.Context(), serveOpts, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+
+	cmd.Flags().StringVar(&dir, "dir", "", "Directory of OpenAPI documents to serve (default: specs_dir from config)")
+	cmd.Flags().StringArrayVar(&allowHosts, "allow-host", nil, "Allow sending to a host outside the document's servers (repeatable)")
+	cmd.Flags().StringVar(&configPath, "config", "", "Path to a rio config file")
+
+	return cmd
+}
+
+func resolveConfigPath(path string) string {
+	if path != "" {
+		return path
+	}
+	defaultPath, err := config.DefaultPath()
+	if err != nil {
+		return "the rio config file"
+	}
+	return defaultPath
+}
+
+func defaultLoadConfig(path string) (config.Config, error) {
+	if path != "" {
+		return config.Load(path)
+	}
+	defaultPath, err := config.DefaultPath()
+	if err != nil {
+		return config.DefaultConfig(), nil
+	}
+	return config.Load(defaultPath)
+}
