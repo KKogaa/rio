@@ -92,27 +92,6 @@ func (m Model) secretReplacer(replacement func(key string) string) *strings.Repl
 	return env.SecretReplacer(m.knownVars(), m.cfg.MinScrubbedSecretLen, replacement)
 }
 
-// scrubResponse removes secrets before the body is truncated, which could
-// otherwise cut a value in half.
-func scrubResponse(resp core.Response, scrub *strings.Replacer) core.Response {
-	if scrub == nil {
-		return resp
-	}
-	resp.RawBody = scrub.Replace(resp.RawBody)
-	if resp.Body == nil {
-		return resp
-	}
-	encoded, err := env.EncodeJSON(resp.Body)
-	if err != nil {
-		resp.Body = nil
-		return resp
-	}
-	if clean := scrub.Replace(encoded); clean != encoded {
-		resp.Body, resp.RawBody = nil, clean
-	}
-	return resp
-}
-
 func (m Model) maskReplacer() *strings.Replacer {
 	return m.secretReplacer(func(string) string { return maskedValue })
 }

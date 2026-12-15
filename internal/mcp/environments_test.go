@@ -76,6 +76,11 @@ func newEchoEnv(t *testing.T) *echoEnv {
 		body, _ := io.ReadAll(r.Body)
 		e.seen.Store(&recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("X-Trace"), string(body)})
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/things/escaped" {
+			_, bare, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+			_, _ = io.WriteString(w, `{"slash":"not a real secret\/value","unicode":"not a real secret\u002fvalue","bare":"`+bare+`"}`)
+			return
+		}
 		w.Header().Set("X-Echo", r.URL.Query().Get("q"))
 		_ = json.NewEncoder(w).Encode(map[string]string{"url": r.URL.String(), "body": string(body), "auth": r.Header.Get("Authorization"), "q": r.URL.Query().Get("q")})
 	}))
@@ -259,4 +264,29 @@ func TestListEnvironmentsMasksSecrets(t *testing.T) {
 		t.Fatalf("variables = %v", values)
 	}
 	wantNoSecrets(t, wholeResult(t, res))
+}
+
+func TestEscapedAndBareCredentialEchoesAreScrubbed(t *testing.T) {
+	e := newEchoEnv(t)
+	e.saveOverride(t, store.Override{Headers: map[string]string{"Authorization": "Bearer typed-fake-value"}})
+
+	res := e.call(t, "send_operation", makeThing(map[string]any{"params": map[string]any{"id": "escaped"}}))
+	out := decode[SendResult](t, res)
+
+	if out.Response.Body == "" || strings.Contains(wholeResult(t, res), "typed-fake-value") {
+		t.Fatalf("bare credential leaked: %s", wholeResult(t, res))
+	}
+	wantNoSecrets(t, wholeResult(t, res))
+}
+
+func TestTransportErrorsAreScrubbed(t *testing.T) {
+	e := newEchoEnv(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	e.putEnv(t, "dev", "baseUrl="+gone.URL, "thingId=7", "trace=t", "owner=ada", "token="+fakeSecret)
+
+	res := e.call(t, "send_operation", makeThing(nil))
+
+	wantError(t, res, "q=***")
+	wantNoSecrets(t, resultText(res))
 }

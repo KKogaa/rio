@@ -71,9 +71,16 @@ func scrubValue(v any, scrub *strings.Replacer) any {
 func scrubHeader(in http.Header, scrub *strings.Replacer) http.Header {
 	out := make(http.Header, len(in))
 	for name, values := range in {
-		for _, value := range values {
-			out.Add(scrub.Replace(name), scrub.Replace(value))
-		}
+		clean := scrub.Replace(name)
+		out[clean] = append(out[clean], scrubAll(values, scrub)...)
+	}
+	return out
+}
+
+func scrubAll(values []string, scrub *strings.Replacer) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = scrub.Replace(value)
 	}
 	return out
 }

@@ -218,8 +218,10 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 		return nil, SendResult{}, scrubError(err, scrub)
 	}
 
+	bodyBytes := len(resp.RawBody)
+	resp = env.ScrubResponse(resp, scrub)
 	summary := cli.BuildSendOutput(cli.PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req.echo}, resp)
-	body, truncated := truncateBody(scrub.Replace(resp.RawBody), s.opts.MaxBodyBytes)
+	body, truncated := truncateBody(resp.RawBody, s.opts.MaxBodyBytes)
 	result := SendResult{
 		Request: scrubRequest(summary.Request, scrub),
 		Response: ResponseResult{
@@ -230,7 +232,7 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 			DurationMS:    summary.Response.DurationMS,
 			Body:          body,
 			BodyTruncated: truncated,
-			BodyBytes:     len(resp.RawBody),
+			BodyBytes:     bodyBytes,
 		},
 	}
 	s.mu.Lock()
