@@ -267,7 +267,7 @@ func (e *Editor) HelpLine(styles Styles) string {
 	if e.mode == EditorModeNewOp {
 		return styles.HelpBar.Render("tab/↑/↓ next field • enter/ctrl+s save • esc discard • ctrl+c quit")
 	}
-	return styles.HelpBar.Render("tab fields • ctrl+s apply • ctrl+w save as case • ctrl+o $EDITOR • ctrl+r reset • esc cancel")
+	return styles.HelpBar.Render("tab fields • ctrl+s apply • ctrl+w save as case • ctrl+o $EDITOR • ctrl+r reset • esc discard")
 }
 
 func (e *Editor) renderCaseBody(b *strings.Builder, innerWidth int, styles Styles) {

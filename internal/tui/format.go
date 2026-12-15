@@ -83,8 +83,8 @@ func writeOperationMeta(b *strings.Builder, entry OperationEntry, activeExample 
 
 	if len(op.Examples) > 0 && activeExample != "" {
 		line := formatExampleLine(op.Examples, activeExample)
-		b.WriteString(styles.KeyLabel.Render("Example: "))
-		b.WriteString(wrapLine(line, max(width-9, 10)))
+		b.WriteString(styles.KeyLabel.Render("Case: "))
+		b.WriteString(wrapLine(line, max(width-6, 10)))
 		b.WriteString("\n")
 	}
 }
@@ -94,7 +94,7 @@ func formatExampleLine(examples []string, active string) string {
 	if len(examples) <= 1 || idx < 0 {
 		return active
 	}
-	return fmt.Sprintf("%s (%d/%d)  [ / ]", active, idx+1, len(examples))
+	return fmt.Sprintf("%s (%d/%d)  ← / →", active, idx+1, len(examples))
 }
 
 func FormatResponse(resp core.Response, width int, styles Styles) string {
