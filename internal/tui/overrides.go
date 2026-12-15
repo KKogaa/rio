@@ -128,6 +128,7 @@ func (e *Editor) resetFromSpec() {
 	e.extraParamsInput = fresh.extraParamsInput
 	e.headersInput = fresh.headersInput
 	e.bodyInput = fresh.bodyInput
+	e.bodyResolved = fresh.bodyResolved
 	e.resetRequested = true
 	e.validationErr = ""
 	e.SetSize(e.width, e.height)
@@ -155,12 +156,16 @@ func (e *Editor) buildOverride() (requestOverride, error) {
 	if err != nil {
 		return requestOverride{}, err
 	}
+	contentType := findHeaderCaseInsensitive(headers, "Content-Type")
+	if body != nil && (contentType == "" || isJSONContentType(contentType)) {
+		body = json.RawMessage(strings.TrimSpace(e.bodyInput.Value()))
+	}
 	return requestOverride{
 		Server:  server,
 		Params:  maps.Clone(params),
 		Headers: headers,
 		Body:    body,
-		HasBody: true,
+		HasBody: body != nil || e.bodyResolved,
 	}, nil
 }
 

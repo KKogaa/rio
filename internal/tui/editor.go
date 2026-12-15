@@ -66,6 +66,7 @@ type Editor struct {
 	specOpts       openapi.ResolveOptions
 	specServer     string
 	resetRequested bool
+	bodyResolved   bool
 
 	entry            OperationEntry
 	targetLabel      string
@@ -96,6 +97,9 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 	extraVal := applyParamOverrides(params, opts.Params)
 	extraParams := newSingleInput("key=value, key2=value2 (optional)", extraVal)
 
+	if _, typed := opts.Headers["Cookie"]; !typed {
+		delete(req.Headers, "Cookie")
+	}
 	headersVal := initialHeadersValue(entry.Operation, activeExample, req.Headers, resolveErr == nil)
 	headers := newMultiInput("Header-Name: value", headersVal, 3)
 
@@ -117,6 +121,7 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 		extraParamsInput: extraParams,
 		headersInput:     headers,
 		bodyInput:        body,
+		bodyResolved:     resolveErr == nil,
 	}
 	ed.applyFocus()
 	return ed

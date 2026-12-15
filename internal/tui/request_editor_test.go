@@ -349,3 +349,103 @@ func TestExternalEditorFallsBackToEDITOR(t *testing.T) {
 		t.Fatalf("editor args = %v, want EDITOR when VISUAL unset", gotArgs)
 	}
 }
+
+func TestSaveAsCaseDropsOverride(t *testing.T) {
+	rec := newRecorder(t)
+	m := newEchoModel(t, rec, true)
+
+	m = pressR(m, 'b')
+	m = clearTextArea(m, 40)
+	m = typeText(m, `{"n":20}`)
+	m = pressType(m, tea.KeyCtrlS)
+	m = pressR(m, 'b')
+	m = clearTextArea(m, 40)
+	m = typeText(m, `{"n":30}`)
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+	m = drainCmds(m, cmd)
+
+	if strings.Contains(m.View(), "[edited]") {
+		t.Fatalf("override must be dropped after save, view:\n%s", m.View())
+	}
+	sendSelected(m)
+	if got := rec.last(t).Body; got != `{"n":30}` {
+		t.Fatalf("server body = %q, want saved body", got)
+	}
+}
+
+func TestUnresolvedRequestKeepsSpecBody(t *testing.T) {
+	rec := newRecorder(t)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "u.yaml", `openapi: "3.1.0"
+info: {title: U, version: "1"}
+servers: [{url: `+rec.srv.URL+`}]
+paths:
+  /u/{id}:
+    post:
+      operationId: u
+      parameters:
+        - {name: id, in: path, required: true}
+      requestBody:
+        content:
+          application/json:
+            example: {"n": 1}
+      responses:
+        "200": {description: ok}
+`)
+	m := initLoadedModel(t, tui.NewModelWith(tui.WithSpecsDir(dir), tui.WithExecutor(core.NewHTTPExecutor(5*time.Second))), 140, 40)
+
+	m = pressR(m, 'e')
+	m = pressType(m, tea.KeyTab)
+	m = pressType(m, tea.KeyTab)
+	m = typeText(m, "7")
+	m = pressType(m, tea.KeyCtrlS)
+	sendSelected(m)
+
+	if got := rec.last(t).Body; got != `{"n":1}` {
+		t.Fatalf("server body = %q, want spec body", got)
+	}
+}
+
+func TestEditedCookieParamIsSent(t *testing.T) {
+	rec := newRecorder(t)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "c.yaml", `openapi: "3.1.0"
+info: {title: C, version: "1"}
+servers: [{url: `+rec.srv.URL+`}]
+paths:
+  /c:
+    get:
+      operationId: c
+      parameters:
+        - {name: sid, in: cookie, example: old}
+      responses:
+        "200": {description: ok}
+`)
+	m := initLoadedModel(t, tui.NewModelWith(tui.WithSpecsDir(dir), tui.WithExecutor(core.NewHTTPExecutor(5*time.Second))), 140, 40)
+
+	m = pressR(m, 'e')
+	m = pressType(m, tea.KeyTab)
+	m = pressType(m, tea.KeyTab)
+	m = clearSingleInput(m)
+	m = typeText(m, "new")
+	m = pressType(m, tea.KeyCtrlS)
+	sendSelected(m)
+
+	if got := rec.last(t).Headers.Get("Cookie"); got != "sid=new" {
+		t.Fatalf("Cookie = %q, want sid=new", got)
+	}
+}
+
+func TestLargeIntegerIsSentUnchanged(t *testing.T) {
+	rec := newRecorder(t)
+	m := newEchoModel(t, rec, false)
+
+	m = pressR(m, 'b')
+	m = typeText(m, `{"id":9007199254740993}`)
+	m = pressType(m, tea.KeyCtrlS)
+	sendSelected(m)
+
+	if got := rec.last(t).Body; got != `{"id":9007199254740993}` {
+		t.Fatalf("server body = %q, want exact integer", got)
+	}
+}

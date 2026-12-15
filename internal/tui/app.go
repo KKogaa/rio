@@ -780,6 +780,7 @@ func (m Model) handleCaseSaved(msg CaseSavedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.editor = nil
+	delete(m.overrides, msg.OperationKey+"\x00"+msg.CaseName)
 	m.selectedExamples[msg.OperationKey] = msg.CaseName
 	m.loadingSpecs = true
 	return m, m.ReloadSpecsCmd(msg.OperationKey)
