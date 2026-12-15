@@ -186,6 +186,8 @@ func (s *run) perform(ctx context.Context, step Step, record *stepRecord) error 
 		return err
 	}
 	resp, err := s.send(ctx, prepared, record)
+	// Before any return: the response is shown even when the step fails.
+	s.secrets = append(s.secrets, responseSecrets(step.Extract, resp)...)
 	if err != nil {
 		return &stepError{ErrorTransport, err}
 	}
@@ -205,10 +207,7 @@ func (s *run) keep(found extracted, record *stepRecord) {
 	if len(found.values) == 0 {
 		return
 	}
-	s.secrets = append(s.secrets, found.secrets...)
-	for _, v := range found.secrets {
-		s.secretKeys = append(s.secretKeys, v.Key)
-	}
+	s.secretKeys = append(s.secretKeys, found.secretKeys...)
 	maps.Copy(s.extracted, found.values)
 	record.result.Extracted = s.masked(found.values)
 }

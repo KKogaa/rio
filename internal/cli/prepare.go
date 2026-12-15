@@ -38,7 +38,6 @@ type PreparedProjectSend struct {
 	Secrets     []env.Var
 	Vars        map[string]string
 	EnvVars     map[string]string
-	SavedServer string
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
@@ -71,7 +70,6 @@ func PrepareProjectSend(ctx context.Context, st *store.Store, in ProjectSendInpu
 		Secrets:      built.Secrets,
 		Vars:         project.Vars(false),
 		EnvVars:      environment.Vars(false),
-		SavedServer:  project.servers[relPath],
 	}, err
 }
 

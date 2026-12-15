@@ -33,8 +33,9 @@ func expectedValues(checks []BodyCheck, vars map[string]string, envName string) 
 
 func evaluate(status StatusExpect, body []BodyCheck, resp core.Response) []CheckResult {
 	out := []CheckResult{status.check(resp.StatusCode)}
+	exact := decodeKeepingLargeNumbers(resp)
 	for _, check := range body {
-		out = append(out, check.check(resp.Body))
+		out = append(out, check.check(exact))
 	}
 	return out
 }
@@ -99,8 +100,8 @@ func sameJSON(want, got any) bool {
 }
 
 type extracted struct {
-	values  map[string]string
-	secrets []env.Var
+	values     map[string]string
+	secretKeys []string
 }
 
 func extractAll(sources map[string]Extract, resp core.Response) (extracted, error) {
@@ -117,7 +118,7 @@ func extractAll(sources map[string]Extract, resp core.Response) (extracted, erro
 		}
 		out.values[name] = value
 		if source.Secret || env.LooksSecret(name) {
-			out.secrets = append(out.secrets, source.secretVars(name, value)...)
+			out.secretKeys = append(out.secretKeys, name)
 		}
 	}
 	return out, nil
@@ -142,7 +143,62 @@ func decodeKeepingLargeNumbers(resp core.Response) any {
 	if err := decoder.Decode(&body); err != nil {
 		return resp.Body
 	}
-	return body
+	return normalizeNumbers(body)
+}
+
+// normalizeNumbers writes integers as received and other numbers as float64 does,
+// so that 1.50 still equals 1.5.
+func normalizeNumbers(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		return normalizeNumber(t)
+	case map[string]any:
+		return normalizeObject(t)
+	case []any:
+		return normalizeArray(t)
+	default:
+		return v
+	}
+}
+
+func normalizeNumber(n json.Number) any {
+	if !strings.ContainsAny(n.String(), ".eE") {
+		return n
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return n
+	}
+	return f
+}
+
+func normalizeObject(in map[string]any) map[string]any {
+	for key, item := range in {
+		in[key] = normalizeNumbers(item)
+	}
+	return in
+}
+
+func normalizeArray(in []any) []any {
+	for i, item := range in {
+		in[i] = normalizeNumbers(item)
+	}
+	return in
+}
+
+// responseSecrets are the secret values the step declares that resp holds.
+func responseSecrets(sources map[string]Extract, resp core.Response) []env.Var {
+	body := decodeKeepingLargeNumbers(resp)
+	var out []env.Var
+	for name, source := range sources {
+		if !source.Secret && !env.LooksSecret(name) {
+			continue
+		}
+		if value, err := source.value(resp, body); err == nil {
+			out = append(out, source.secretVars(name, value)...)
+		}
+	}
+	return out
 }
 
 func (e Extract) value(resp core.Response, body any) (string, error) {

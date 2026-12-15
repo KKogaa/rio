@@ -498,6 +498,46 @@ steps:
 	}
 }
 
+func TestRunScrubsDeclaredSecretsOfAFailedStep(t *testing.T) {
+	for name, step := range map[string]string{
+		"failed check":   `expect: {status: 201}, extract: {token: $.access_token}`,
+		"failed extract": `extract: {token: $.access_token, zzz: $.nope}`,
+		"earlier failed": `extract: {aaa: $.nope, token: $.access_token}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			w := f.parse(t, "name: leak\nsteps:\n  - {name: login, project: AUTH, operation: login, "+step+"}\n")
+			var events []workflow.StepResult
+			runner := f.runner()
+			runner.OnStep = func(s workflow.StepResult) { events = append(events, s) }
+
+			result := runner.Run(context.Background(), w, workflow.RunOptions{})
+
+			if result.Status != workflow.StatusFailed {
+				t.Fatalf("result = %+v", result)
+			}
+			assertNoSecrets(t, result, fakeToken)
+			assertNoSecrets(t, events, fakeToken)
+		})
+	}
+}
+
+func TestRunEqualsKeepsLargeNumbersExact(t *testing.T) {
+	f := newFixture(t)
+	w := f.parse(t, `
+name: exact
+steps:
+  - {name: create, project: USERS, operation: createUser, expect: {status: 201, body: [{path: $.id, equals: ` + bigID + `}]}}
+  - {name: other, project: USERS, operation: createUser, expect: {status: 201, body: [{path: $.id, equals: 9007199254740992}]}}
+`)
+
+	result := f.runner().Run(context.Background(), w, workflow.RunOptions{})
+
+	if got := statuses(result); !slices.Equal(got, []workflow.Status{"passed", "failed"}) {
+		t.Fatalf("steps = %+v", result.Steps)
+	}
+}
+
 func TestRunHostCheck(t *testing.T) {
 	refuse := errors.New("host refused")
 	cases := []struct {
