@@ -28,30 +28,47 @@ func drainWorkflowCmds(m tui.Model, cmd tea.Cmd) tui.Model {
 		return m
 	}
 	queue := []tea.Cmd{cmd}
-	for len(queue) > 0 {
+	for range 100 {
+		if len(queue) == 0 {
+			return m
+		}
 		cur := queue[0]
 		queue = queue[1:]
-		if cur == nil {
-			continue
-		}
-		for _, msg := range runBatchCmds(cur) {
-			if msg == nil {
-				continue
-			}
-			if _, ok := msg.(spinner.TickMsg); ok {
-				continue
-			}
-			if _, ok := msg.(cursor.BlinkMsg); ok {
-				continue
-			}
-			next, nextCmd := m.Update(msg)
-			m = next.(tui.Model)
-			if nextCmd != nil {
-				queue = append(queue, nextCmd)
-			}
-		}
+		var next []tea.Cmd
+		m, next = applyWorkflowBatch(m, cur)
+		queue = append(queue, next...)
 	}
 	return m
+}
+
+func applyWorkflowBatch(m tui.Model, cmd tea.Cmd) (tui.Model, []tea.Cmd) {
+	if cmd == nil {
+		return m, nil
+	}
+	var nextCmds []tea.Cmd
+	for _, msg := range runBatchCmds(cmd) {
+		if isIgnoredWorkflowTestMsg(msg) {
+			continue
+		}
+		next, nextCmd := m.Update(msg)
+		m = next.(tui.Model)
+		if nextCmd != nil {
+			nextCmds = append(nextCmds, nextCmd)
+		}
+	}
+	return m, nextCmds
+}
+
+func isIgnoredWorkflowTestMsg(msg tea.Msg) bool {
+	if msg == nil {
+		return true
+	}
+	switch msg.(type) {
+	case spinner.TickMsg, cursor.BlinkMsg:
+		return true
+	default:
+		return false
+	}
 }
 
 func pressWorkflowKey(m tui.Model, msg tea.KeyMsg) tui.Model {
@@ -362,10 +379,8 @@ paths:
 func assertNoSecretsInView(t *testing.T, view string, secrets ...string) {
 	t.Helper()
 	for _, s := range secrets {
-		for _, form := range []string{s, url.QueryEscape(s)} {
-			if strings.Contains(view, form) {
-				t.Fatalf("rendered view leaked secret %q:\n%s", form, view)
-			}
+		if strings.Contains(view, s) || strings.Contains(view, url.QueryEscape(s)) {
+			t.Fatalf("rendered view leaked secret %q:\n%s", s, view)
 		}
 	}
 }
@@ -444,29 +459,33 @@ func TestWorkflowRunCancelWithEsc(t *testing.T) {
 	m = next.(tui.Model)
 
 	// Collect workflowDoneMsg.
+	m = waitWorkflowCancelDone(t, m, doneCh, len(batchMsg))
+
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected only 1 request before cancel, got %d", got)
+	}
+}
+
+func waitWorkflowCancelDone(t *testing.T, m tui.Model, doneCh <-chan tea.Msg, limit int) tui.Model {
+	t.Helper()
 	deadline := time.After(2 * time.Second)
-	for gotDone := false; !gotDone; {
+	for range limit {
 		select {
 		case msg := <-doneCh:
-			if msg == nil {
+			if isIgnoredWorkflowTestMsg(msg) {
 				continue
 			}
-			if _, isTick := msg.(spinner.TickMsg); isTick {
-				continue
-			}
-			next, _ = m.Update(msg)
+			next, _ := m.Update(msg)
 			m = next.(tui.Model)
 			if strings.Contains(m.View(), "– cancelled") || strings.Contains(m.View(), "r rerun") {
-				gotDone = true
+				return m
 			}
 		case <-deadline:
 			t.Fatalf("timed out waiting for cancelled run to finish:\n%s", m.View())
 		}
 	}
-
-	if got := hits.Load(); got != 1 {
-		t.Fatalf("expected only 1 request before cancel, got %d", got)
-	}
+	t.Fatalf("cancelled run did not finish:\n%s", m.View())
+	return m
 }
 
 func TestFinderListsWorkflowsAndOpensSteps(t *testing.T) {

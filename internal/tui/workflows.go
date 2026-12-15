@@ -159,6 +159,9 @@ func (m Model) handleWorkflowsLoaded(msg workflowsLoadedMsg) (tea.Model, tea.Cmd
 }
 
 func (m Model) handleWorkflowLoaded(msg workflowLoadedMsg) (tea.Model, tea.Cmd) {
+	if m.activeView != viewWorkflows {
+		return m, nil
+	}
 	if msg.Err != nil {
 		m.workflows.err = msg.Err.Error()
 		return m, nil
