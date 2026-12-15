@@ -16,20 +16,22 @@ type HarnessEntry struct {
 }
 
 type Config struct {
-	Timeout        time.Duration           `json:"timeout"`
-	SpecsDir       string                  `json:"specs_dir"`
-	DefaultHarness string                  `json:"default_harness"`
-	Harnesses      map[string]HarnessEntry `json:"harnesses,omitempty"`
-	SkillTargets   map[string]string       `json:"skill_targets,omitempty"`
+	Timeout           time.Duration           `json:"timeout"`
+	SpecsDir          string                  `json:"specs_dir"`
+	DefaultHarness    string                  `json:"default_harness"`
+	Harnesses         map[string]HarnessEntry `json:"harnesses,omitempty"`
+	SkillTargets      map[string]string       `json:"skill_targets,omitempty"`
+	AutoInstallSkills bool                    `json:"auto_install_skills"`
 }
 
 func DefaultConfig() Config {
 	return Config{
-		Timeout:        30 * time.Second,
-		SpecsDir:       ".",
-		DefaultHarness: "claude",
-		Harnesses:      map[string]HarnessEntry{},
-		SkillTargets:   map[string]string{},
+		Timeout:           30 * time.Second,
+		SpecsDir:          ".",
+		DefaultHarness:    "claude",
+		Harnesses:         map[string]HarnessEntry{},
+		SkillTargets:      map[string]string{},
+		AutoInstallSkills: true,
 	}
 }
 

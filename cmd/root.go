@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	agentscmd "github.com/KKogaa/rio/cmd/agents"
 	"github.com/KKogaa/rio/cmd/completion"
@@ -11,6 +12,7 @@ import (
 	"github.com/KKogaa/rio/cmd/list"
 	"github.com/KKogaa/rio/cmd/send"
 	skillscmd "github.com/KKogaa/rio/cmd/skills"
+	internalskills "github.com/KKogaa/rio/internal/skills"
 	"github.com/KKogaa/rio/internal/tui"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
@@ -23,6 +25,12 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 		Long:          "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by JSON spec files.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			if isSkillsCommand(cmd) {
+				return
+			}
+			internalskills.StartupAutoInstall(cmd.Context(), cmd.ErrOrStderr(), isTTY())
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if isTTY() {
 				return runTUI()
@@ -50,6 +58,12 @@ func Execute() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func isSkillsCommand(cmd *cobra.Command) bool {
+	path := cmd.CommandPath()
+	skillsPath := cmd.Root().Name() + " skills"
+	return path == skillsPath || strings.HasPrefix(path, skillsPath+" ")
 }
 
 func isInteractiveTTY() bool {
