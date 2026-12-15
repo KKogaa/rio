@@ -80,6 +80,8 @@ type Model struct {
 	selectedExamples map[string]string
 	results          map[string]specResult
 	editor           *Editor
+	serverPrompt     *serverPrompt
+	sessionServers   map[string]string
 	quitting         bool
 }
 
@@ -116,6 +118,7 @@ func NewModelWith(opts ...Option) Model {
 		styles:           DefaultStyles(),
 		selectedExamples: map[string]string{},
 		results:          map[string]specResult{},
+		sessionServers:   map[string]string{},
 	}
 
 	for _, opt := range opts {
@@ -258,6 +261,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyMsg:
+		if m.serverPrompt != nil {
+			return m.handleServerPromptKey(msg)
+		}
 		if m.editor != nil {
 			return m.handleEditorKey(msg)
 		}
@@ -265,6 +271,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleContractsKey(msg)
 		}
 		return m.handleKey(msg)
+	}
+
+	if m.serverPrompt != nil {
+		var cmd tea.Cmd
+		m.serverPrompt.input, cmd = m.serverPrompt.input.Update(msg)
+		return m, cmd
 	}
 
 	if m.editor != nil {
@@ -341,6 +353,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Send):
 		return m.triggerSend()
 
+	case key.Matches(msg, m.keys.Server):
+		return m.openServerPromptKey()
+
 	case key.Matches(msg, m.keys.Edit):
 		return m.openCaseEditor()
 
@@ -395,7 +410,11 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 
 	example := m.activeExample(entry)
 	rKey := resultKey(entry, example)
-	req, err := entry.Operation.Resolve(openapi.ResolveOptions{Example: example})
+	req, err := entry.Operation.Resolve(m.resolveOptions(entry, example))
+	var missingServer *openapi.MissingServerURLError
+	if errors.As(err, &missingServer) && m.sessionServers[entry.DocPath] == "" {
+		return m.openServerPrompt(entry, true)
+	}
 	if err != nil {
 		m.cancelActiveRun()
 		m.results[rKey] = specResult{err: err}
@@ -511,7 +530,7 @@ func (m *Model) syncSelectedContent(resetScroll bool) {
 	}
 
 	example := m.activeExample(entry)
-	req, resolveErr := entry.Operation.Resolve(openapi.ResolveOptions{Example: example})
+	req, resolveErr := entry.Operation.Resolve(m.resolveOptions(entry, example))
 	m.requestPane.SetContent(FormatOperationRequest(entry, example, req, resolveErr, m.requestPane.InnerWidth(), m.styles))
 	if resetScroll {
 		m.requestPane.ScrollTop()
@@ -580,6 +599,10 @@ func (m Model) View() string {
 		return m.contractsView.View(m.layout, m.specsDir, m.spinner.View(), m.styles)
 	}
 
+	if m.serverPrompt != nil {
+		return m.serverPromptView()
+	}
+
 	header := m.renderHeader()
 	if m.editor != nil {
 		editorView := m.editor.View(m.styles)
@@ -609,6 +632,11 @@ func (m Model) renderHeader() string {
 		meta = fmt.Sprintf("%s  %s sending...", m.specsDir, m.spinner.View())
 	} else if m.loadingSpecs {
 		meta = fmt.Sprintf("%s  loading operations...", m.specsDir)
+	}
+	if entry, ok := m.specList.Selected(); ok {
+		if srv := m.sessionServers[entry.DocPath]; srv != "" {
+			meta += "  server override: " + srv
+		}
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, title, m.styles.HeaderMeta.Render(meta))
 }

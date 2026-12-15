@@ -366,19 +366,6 @@ paths:
 `,
 			wantText: []string{"ERROR", "petId"},
 		},
-		{
-			name: "missing server URL",
-			docYAML: `openapi: "3.0.3"
-info:
-  title: MissingServer
-  version: "1.0.0"
-paths:
-  /items:
-    get:
-      operationId: listItems
-`,
-			wantText: []string{"ERROR", "server URL"},
-		},
 	}
 
 	for _, tc := range tests {

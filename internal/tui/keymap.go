@@ -9,6 +9,7 @@ type KeyMap struct {
 	PageDown      key.Binding
 	Send          key.Binding
 	Edit          key.Binding
+	Server        key.Binding
 	NewOp         key.Binding
 	PrevExample   key.Binding
 	NextExample   key.Binding
@@ -49,6 +50,10 @@ func DefaultKeyMap() KeyMap {
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
 			key.WithHelp("e", "edit"),
+		),
+		Server: key.NewBinding(
+			key.WithKeys("s"),
+			key.WithHelp("s", "server"),
 		),
 		NewOp: key.NewBinding(
 			key.WithKeys("n"),
@@ -107,14 +112,14 @@ func DefaultKeyMap() KeyMap {
 
 func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{
-		k.Up, k.Down, k.Send, k.Edit, k.NewOp, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
+		k.Up, k.Down, k.Send, k.Edit, k.Server, k.NewOp, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
 	}
 }
 
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown},
-		{k.Send, k.Edit, k.NewOp, k.Contracts, k.Cancel},
+		{k.Send, k.Edit, k.Server, k.NewOp, k.Contracts, k.Cancel},
 		{k.PrevExample, k.NextExample, k.Reload, k.NextPane},
 		{k.PrevPane, k.FocusSpecs, k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
 	}
