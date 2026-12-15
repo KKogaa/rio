@@ -1,0 +1,68 @@
+openapi: "3.1.0"
+info:
+  title: Users API (rio example)
+  version: "1.0.0"
+x-rio-owned: true
+servers:
+  - url: http://localhost:8080
+paths:
+  /users:
+    get:
+      operationId: listUsers
+      summary: List users
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          example: 10
+          examples:
+            small:
+              value: 2
+            large:
+              value: 100
+      responses:
+        "200":
+          description: OK
+    post:
+      operationId: createUser
+      summary: Create a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Ada Lovelace
+              email: ada@example.com
+            examples:
+              admin:
+                value:
+                  name: Grace Hopper
+                  email: grace@example.com
+                  role: admin
+              guest:
+                value:
+                  name: Guest User
+                  email: guest@example.com
+                  role: guest
+      responses:
+        "201":
+          description: Created
+  /users/{userId}:
+    get:
+      operationId: getUser
+      summary: Fetch one user
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          example: "42"
+          examples:
+            admin:
+              value: "1"
+        - name: X-Request-ID
+          in: header
+          required: false
+          example: example-request
+      responses:
+        "200":
+          description: OK

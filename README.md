@@ -1,35 +1,116 @@
 # RIO
-An http request tool for debugging and testing. Declare a request as a json file.
+
+`rio` is a local HTTP client for debugging and testing APIs. It reads OpenAPI documents (OpenAPI 3.x and Swagger 2.0, YAML or JSON) and sends their operations, either from an interactive terminal UI or from scriptable subcommands.
+
+OpenAPI is the only format `rio` reads, writes, and generates.
 
 ## Installation
+
 ```bash
-$ go install
+go install github.com/KKogaa/rio@latest
 ```
 
-Check for the comands
-```
-$ rio -help
-```
+Run `rio --help` to see every command, and `rio <command> --help` for its flags.
 
-## How to use
-Create a json file with the following structure. e.g. example.json
+- `rio` in a terminal opens the interactive TUI.
+- `rio <command>` runs non-interactively; add `--json` for machine-readable output.
 
-```json
-{
-  "name": "Example Request 1",
-  "method": "POST",
-  "body": {
-    "key1": "value1",
-    "key2": "value2"
-  },
-  "headers": {
-    "Content-Type": "application/json"
-  },
-  "url": "http://localhost:8080"
-}
-```
+## Quick start
 
-Then run the following command
+The bundled [`examples/openapi.yaml`](examples/openapi.yaml) describes a small Users API on `http://localhost:8080` with two `GET` operations and one `POST` operation, each with named examples.
+
 ```bash
-$ rio send <path>/example.json
+cd examples
+rio list
+rio send openapi.yaml listUsers
+rio send openapi.yaml createUser --example admin
 ```
+
+## List operations
+
+`rio list` scans the working directory (recursively) for OpenAPI documents and prints every operation with its document, `operationId`, method, path, summary, and named examples.
+
+```bash
+rio list
+rio list --json
+```
+
+## Send an operation
+
+```bash
+rio send <document> <operation> [flags]
+```
+
+- `<document>` is the path to an OpenAPI document, relative to the working directory or absolute.
+- `<operation>` selects one operation in that document, either by its `operationId` (`getUser`) or by `"METHOD /path"` exactly as written in the document (`"GET /users/{userId}"`).
+
+Without flags, `rio` builds the request from the document: the operation's first absolute server URL, each parameter's `example` (or its first named example, or its `default`), and the request body's `example`.
+
+| Flag | Effect |
+|---|---|
+| `--example <name>` | Use the named example `<name>` for the parameters and the body that define it |
+| `--server <url>` | Send to this base URL instead of the document's server |
+| `--param name=value` | Set a path, query, header, or cookie parameter; names the operation doesn't declare are added as query parameters (repeatable) |
+| `--header 'Name: value'` | Set or add a request header (repeatable) |
+| `--body <json-or-text>` | Replace the request body |
+| `--json` | Print the request summary and the response as JSON |
+| `--fail` | Exit non-zero on an HTTP 4xx or 5xx response |
+| `-v`, `--verbose` | Show verbose output |
+
+Overrides win over the selected example, and the example wins over the document defaults.
+
+```bash
+rio send openapi.yaml getUser --param userId=7
+rio send openapi.yaml "GET /users/{userId}" --example admin --server http://localhost:9090
+rio send openapi.yaml createUser --body '{"name":"Alan Turing"}' --header 'X-Request-ID: demo' --json --fail
+```
+
+### Named examples
+
+A named example is an entry under OpenAPI's `examples` map, on a parameter or on a request body media type. Every entry that shares a name forms one test case:
+
+```yaml
+parameters:
+  - name: userId
+    in: path
+    required: true
+    example: "42"
+    examples:
+      admin:
+        value: "1"
+```
+
+`rio send openapi.yaml getUser --example admin` sends `GET /users/1`.
+
+## Create a document
+
+`rio create` scaffolds a new rio-owned OpenAPI document, or adds an operation to an existing one.
+
+```bash
+rio create --output api.yaml --requestName "Health Check" --method GET --url http://localhost:8080/health
+rio create api.yaml --requestName "Create Item" --method POST --url http://localhost:8080/items
+```
+
+The `--url` origin becomes the document's server; its path becomes the operation path.
+
+### Documents rio owns
+
+`rio` writes only to documents marked with `x-rio-owned: true` at the top level: the documents `rio create` scaffolds and the outputs of `rio generate` and `rio convert`. It never modifies your own API contracts. When `rio generate` or the TUI saves test cases for an operation in a document rio doesn't own, they go to a companion rio-owned document next to it (`api.yaml` → `api.rio.yaml`).
+
+## Other commands
+
+- `rio detect` finds API contracts (OpenAPI files, live docs URLs, or source routes).
+- `rio generate` writes runnable test cases as named OpenAPI examples through an AI coding agent harness.
+- `rio agents list` and `rio agents check` show the configured agent harnesses.
+- `rio skills install`, `rio skills status`, and `rio skills uninstall` manage the bundled agent skill.
+
+## Migrating from the old JSON request specs
+
+Earlier versions of `rio` read one JSON file per request with `name`, `method`, `url`, `headers`, and `body` fields. That format is deprecated: `rio send` and `rio list` no longer run those files. Convert them into one rio-owned OpenAPI document with `rio convert`:
+
+```bash
+rio convert requests/ --output requests.yaml
+rio convert get.json post.json --output api.yaml --overwrite
+```
+
+`rio convert` accepts files and directories. Old files that share a method and URL path become one operation, each file a named example of it; run `rio list` on the output to see the operations and examples it created.
