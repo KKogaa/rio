@@ -43,6 +43,8 @@ func (s *service) runWorkflow(ctx context.Context, _ *sdk.CallToolRequest, in Ru
 		Transport:    s.opts.Transport,
 		HostCheck:    s.checkStepHost,
 		MinSecretLen: s.opts.MinSecretLen,
+		Secrets:      s.sentSecrets(),
+		OnSecrets:    s.rememberSecrets,
 	}
 	result := runner.Run(ctx, loaded, workflow.RunOptions{Vars: in.Vars})
 	for i := range result.Steps {
@@ -69,8 +71,9 @@ func (s *service) checkStepHost(prepared cli.PreparedProjectSend, rawURL string)
 	return checkHost(rawURL, hosts, s.opts.AllowedHosts, s.opts.ConfigPath)
 }
 
-// truncateStep expects a scrubbed body: cutting first could split a secret.
+// truncateStep expects a scrubbed step: cutting first could split a secret.
 func truncateStep(step *workflow.StepResult, limit int) {
+	truncateValues(step.Extracted, limit)
 	if step.Response == nil {
 		return
 	}
@@ -80,4 +83,12 @@ func truncateStep(step *workflow.StepResult, limit int) {
 	}
 	step.Response.RawBody, step.Response.Body = body, nil
 	step.BodyTruncated = true
+}
+
+func truncateValues(values map[string]string, limit int) {
+	for name, value := range values {
+		if cut, truncated := truncateBody(value, limit); truncated {
+			values[name] = cut + "…[truncated]"
+		}
+	}
 }

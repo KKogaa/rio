@@ -234,6 +234,19 @@ func TestRunWorkflowHostGuard(t *testing.T) {
 			t.Fatalf("step = %+v", step)
 		}
 	})
+	t.Run("saved server is refused without saved edits", func(t *testing.T) {
+		e := newFlowEnv(t, nil)
+		e.writeWorkflow(t, "flow", "steps:\n  - {name: login, project: PROJECT, operation: login, saved_edits: false}\n")
+		if err := e.store.PutDocServer(context.Background(), e.project, "flow.yaml", e.other.URL); err != nil {
+			t.Fatal(err)
+		}
+
+		e.run(t, map[string]any{"name": "flow"})
+
+		if e.otherHits.Load() != 0 || e.apiHits.Load() != 1 {
+			t.Fatalf("hits: api %d other %d", e.apiHits.Load(), e.otherHits.Load())
+		}
+	})
 	t.Run("allow-host", func(t *testing.T) {
 		e := newFlowEnv(t, func(o *Options) { o.AllowedHosts = []string{"127.0.0.1"} })
 		e.writeWorkflow(t, "flow", twoSteps)
@@ -244,6 +257,68 @@ func TestRunWorkflowHostGuard(t *testing.T) {
 			t.Fatal("the allowed host was refused")
 		}
 	})
+}
+
+func TestWorkflowAndSendShareSessionSecrets(t *testing.T) {
+	echo := func(t *testing.T, e *flowEnv, value string) string {
+		t.Helper()
+		out := decode[SendResult](t, e.call(t, "send_operation", map[string]any{
+			"document": "flow.yaml", "operation": "readItem", "params": map[string]any{"id": value},
+		}))
+		return wholeResult(t, out)
+	}
+	newEchoingEnv := func(t *testing.T) *flowEnv {
+		t.Helper()
+		e := newFlowEnv(t, nil)
+		doc := strings.ReplaceAll(flowDoc, "{{base}}", e.api.URL)
+		if err := os.WriteFile(filepath.Join(e.root, "flow.yaml"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.writeWorkflow(t, "flow", twoSteps)
+		return e
+	}
+
+	t.Run("a workflow secret is hidden from a later send", func(t *testing.T) {
+		e := newEchoingEnv(t)
+		e.run(t, map[string]any{"name": "flow"})
+
+		for _, secret := range []string{"fake-env-value", fakeFlowToken} {
+			if got := echo(t, e, secret); strings.Contains(got, secret) {
+				t.Fatalf("leaked %q in %s", secret, got)
+			}
+		}
+	})
+	t.Run("an earlier sent secret is hidden from a workflow", func(t *testing.T) {
+		e := newEchoingEnv(t)
+		vars, err := env.ParseVarLines("api_key=fake-root-value")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.store.PutEnvironment(context.Background(), e.root, env.Environment{Name: "dev", Vars: vars}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.store.SetActiveEnvironment(context.Background(), e.root, "dev"); err != nil {
+			t.Fatal(err)
+		}
+		echo(t, e, "1")
+
+		out := e.run(t, map[string]any{"name": "flow", "vars": map[string]any{"item": "fake-root-value"}})
+
+		if got := wholeResult(t, out); out.Passed != 2 || strings.Contains(got, "fake-root-value") {
+			t.Fatalf("result = %s", got)
+		}
+	})
+}
+
+func TestRunWorkflowTruncatesExtractedValues(t *testing.T) {
+	e := newFlowEnv(t, func(o *Options) { o.MaxBodyBytes = 4 })
+	e.writeWorkflow(t, "flow", "steps:\n  - {name: read, project: PROJECT, operation: readItem, extract: {all: $}}\n")
+
+	step := e.run(t, map[string]any{"name": "flow"}).Steps[0]
+
+	if got := step.Extracted["all"]; got != `{"au…[truncated]` {
+		t.Fatalf("extracted = %q", got)
+	}
 }
 
 func TestRunWorkflowRefusesPathsAndUnknownNames(t *testing.T) {
