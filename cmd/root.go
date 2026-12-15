@@ -1,34 +1,57 @@
 package cmd
 
 import (
-	"log"
+	"fmt"
+	"os"
 
 	"github.com/KKogaa/rio/cmd/create"
 	"github.com/KKogaa/rio/cmd/list"
 	"github.com/KKogaa/rio/cmd/send"
+	"github.com/KKogaa/rio/internal/tui"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
 
-var rootCmd = &cobra.Command{
-	Use:   "rio",
-	Short: "rio: make a http request based a file structure",
-	Long: `
-     ____  ___ ___  
-    |  _ \|_ _/ _ \ 
-    | |_) || | | | |
-    |  _ < | | |_| |
-    |_| \_\___\___/ 
+func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "rio",
+		Short:         "rio: interactive TUI and scriptable HTTP client",
+		Long:          "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by JSON spec files.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if isTTY() {
+				return runTUI()
+			}
+			return cmd.Help()
+		},
+	}
 
-  jajajajajja
+	root.AddCommand(send.SendCmd)
+	root.AddCommand(create.CreateCmd)
+	root.AddCommand(list.ListCmd)
 
-  `,
+	return root
 }
 
 func Execute() {
-	rootCmd.AddCommand(send.SendCmd)
-	rootCmd.AddCommand(create.CreateCmd)
-	rootCmd.AddCommand(list.ListCmd)
-	if err := rootCmd.Execute(); err != nil {
-		log.Fatalf("there was an error executing the cli: %s", err)
+	root := NewRootCmd(isInteractiveTTY, func() error {
+		return tui.Run()
+	})
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+}
+
+func isInteractiveTTY() bool {
+	return IsTerminalFile(os.Stdin) && IsTerminalFile(os.Stdout)
+}
+
+func IsTerminalFile(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	fd := f.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }

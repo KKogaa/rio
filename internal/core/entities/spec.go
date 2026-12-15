@@ -1,27 +1,9 @@
 package entities
 
-import (
-	"crypto/sha256"
-	"encoding/json"
-)
+import "github.com/KKogaa/rio/internal/core"
 
-type Spec struct {
-	Filename string
-	SpecName string
-	Hash     [32]byte
-}
+type Spec = core.Spec
 
 func CreateSpec(request Request, filename string) (Spec, error) {
-	jsonData, err := json.Marshal(request)
-	if err != nil {
-		return Spec{}, err
-	}
-
-	shaSum := sha256.Sum256(jsonData)
-	spec := Spec{
-		Filename: filename,
-		SpecName: request.Name,
-		Hash:     shaSum,
-	}
-	return spec, nil
+	return core.CreateSpec(request, filename)
 }
