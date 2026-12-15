@@ -24,6 +24,7 @@ var ignoredWalkDirs = map[string]bool{
 type DocumentGroup struct {
 	Label      string
 	Path       string
+	Owned      bool
 	Document   *openapi.Document
 	Operations []openapi.Operation
 }
@@ -31,6 +32,7 @@ type DocumentGroup struct {
 type OperationEntry struct {
 	DocLabel  string
 	DocPath   string
+	Owned     bool
 	Operation openapi.Operation
 }
 
@@ -116,9 +118,12 @@ func loadCandidateDocument(ctx context.Context, rootDir, path string, entry fs.D
 		return DocumentGroup{}, false, nil
 	}
 
+	owned, _ := openapi.IsOwned(ctx, path)
+
 	return DocumentGroup{
 		Label:      relativeDocLabel(rootDir, path),
 		Path:       path,
+		Owned:      owned,
 		Document:   doc,
 		Operations: ops,
 	}, true, nil

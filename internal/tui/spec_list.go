@@ -10,29 +10,47 @@ import (
 
 type listRow struct {
 	isHeader bool
+	isCase   bool
 	docLabel string
+	caseName string
 	opIndex  int
 }
 
 type SpecList struct {
-	items    []OperationEntry
-	rows     []listRow
-	opToRow  []int
-	selected int
-	offset   int
-	width    int
-	height   int
-	dir      string
-	loadErr  error
+	items          []OperationEntry
+	rows           []listRow
+	opToRow        []int
+	selected       int
+	offset         int
+	width          int
+	height         int
+	dir            string
+	loadErr        error
+	activeExamples map[string]string
 }
 
 func NewSpecList(dir string) SpecList {
 	return SpecList{
-		items:   []OperationEntry{},
-		rows:    []listRow{},
-		opToRow: []int{},
-		dir:     dir,
+		items:          []OperationEntry{},
+		rows:           []listRow{},
+		opToRow:        []int{},
+		dir:            dir,
+		activeExamples: map[string]string{},
 	}
+}
+
+func (l *SpecList) SetActiveExamples(selected map[string]string) {
+	if selected == nil {
+		l.activeExamples = map[string]string{}
+		return
+	}
+	l.activeExamples = selected
+}
+
+func (l SpecList) Items() []OperationEntry {
+	out := make([]OperationEntry, len(l.items))
+	copy(out, l.items)
+	return out
 }
 
 func (l *SpecList) SetSize(width, height int) {
@@ -188,6 +206,9 @@ func (l SpecList) renderRow(row listRow, innerWidth int, styles Styles) string {
 	if row.isHeader {
 		return ansi.Truncate(styles.SectionLabel.Render(row.docLabel), innerWidth, "…")
 	}
+	if row.isCase {
+		return l.renderCaseRow(row, innerWidth, styles)
+	}
 
 	entry := l.items[row.opIndex]
 	method := strings.ToUpper(strings.TrimSpace(entry.Operation.Method))
@@ -217,6 +238,32 @@ func (l SpecList) renderRow(row listRow, innerWidth int, styles Styles) string {
 	labelRendered := styles.Muted.Render(" " + label)
 	combined := ansi.Truncate(pathRendered+labelRendered, avail, "…")
 	return lipgloss.JoinHorizontal(lipgloss.Top, prefix, combined)
+}
+
+func (l SpecList) renderCaseRow(row listRow, innerWidth int, styles Styles) string {
+	entry := l.items[row.opIndex]
+	isActive := row.opIndex == l.selected && l.activeExampleFor(entry) == row.caseName
+	if isActive {
+		raw := "    ▸ " + row.caseName
+		return styles.KeyLabel.Render(ansi.Truncate(raw, innerWidth, "…"))
+	}
+	raw := "    • " + row.caseName
+	return styles.Muted.Render(ansi.Truncate(raw, innerWidth, "…"))
+}
+
+func (l SpecList) activeExampleFor(entry OperationEntry) string {
+	examples := entry.Operation.Examples
+	if len(examples) == 0 {
+		return ""
+	}
+	if chosen, ok := l.activeExamples[entry.Key()]; ok {
+		for _, ex := range examples {
+			if ex == chosen {
+				return chosen
+			}
+		}
+	}
+	return examples[0]
 }
 
 func (l SpecList) visibleRows() int {
@@ -296,10 +343,22 @@ func appendDocumentOperations(doc DocumentGroup, items *[]OperationEntry, rows *
 		*items = append(*items, OperationEntry{
 			DocLabel:  doc.Label,
 			DocPath:   doc.Path,
+			Owned:     doc.Owned,
 			Operation: op,
 		})
 		*opToRow = append(*opToRow, len(*rows))
 		*rows = append(*rows, listRow{opIndex: opIdx})
+		appendOperationCases(opIdx, op.Examples, rows)
+	}
+}
+
+func appendOperationCases(opIdx int, examples []string, rows *[]listRow) {
+	for _, ex := range examples {
+		*rows = append(*rows, listRow{
+			isCase:   true,
+			caseName: ex,
+			opIndex:  opIdx,
+		})
 	}
 }
 
