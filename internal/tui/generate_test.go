@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,15 +101,16 @@ func TestGenerateFlowEndToEndSideBySideExecution(t *testing.T) {
 		t.Fatalf("expected 2 detected endpoints, got %d", len(m.DetectedEndpoints()))
 	}
 
-	for i, ep := range m.DetectedEndpoints() {
-		if ep.OperationID == "createPet" {
-			for range i {
-				m, _ = pressKey(m, "down")
-			}
-			m, _ = pressKey(m, " ")
-			break
-		}
+	idx := slices.IndexFunc(m.DetectedEndpoints(), func(ep contracts.Endpoint) bool {
+		return ep.OperationID == "createPet"
+	})
+	if idx < 0 {
+		t.Fatal("expected createPet in detected endpoints")
 	}
+	for range idx {
+		m, _ = pressKey(m, "down")
+	}
+	m, _ = pressKey(m, " ")
 	if len(m.SelectedContractEndpoints()) != 1 {
 		t.Fatalf("expected 1 selected endpoint, got %d", len(m.SelectedContractEndpoints()))
 	}
