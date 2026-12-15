@@ -350,24 +350,32 @@ func writeCaseBasedOperation(
 
 	for _, spec := range group.specs {
 		caseName := uniqueIdentifier(deriveIdentifier(spec.name, "case"), usedCases)
-		caseSpec := openapi.CaseSpec{
-			Name:    caseName,
-			Params:  spec.query,
-			Headers: spec.headers,
-			Body:    spec.body,
+		hasCaseData := len(spec.query) > 0 || len(spec.headers) > 0 || spec.body != nil
+		hasServerOverride := spec.origin != docOrigin
+		if hasCaseData || hasServerOverride {
+			caseSpec := openapi.CaseSpec{
+				Name:    caseName,
+				Params:  spec.query,
+				Headers: spec.headers,
+				Body:    spec.body,
+			}
+			if hasServerOverride {
+				caseSpec.Server = spec.origin
+			}
+			if err := openapi.SaveCase(ctx, docPath, opID, caseSpec); err != nil {
+				return nil, fmt.Errorf("save case %s for %s: %w", caseName, opID, err)
+			}
 		}
-		if spec.origin != docOrigin {
-			caseSpec.Server = spec.origin
-		}
-		if err := openapi.SaveCase(ctx, docPath, opID, caseSpec); err != nil {
-			return nil, fmt.Errorf("save case %s for %s: %w", caseName, opID, err)
+		reportedCase := ""
+		if hasCaseData {
+			reportedCase = caseName
 		}
 		entries = append(entries, ConvertedEntry{
 			Source:      spec.source,
 			OperationID: opID,
 			Method:      spec.method,
 			Path:        spec.path,
-			Case:        caseName,
+			Case:        reportedCase,
 		})
 	}
 

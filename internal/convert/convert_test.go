@@ -515,6 +515,51 @@ func TestConvertRespectsCancelledContext(t *testing.T) {
 	}
 }
 
+func TestConvertEmptyCaseSpecInMultiSpecGroupResolves(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "01_plain.json"), `{
+  "name": "List Users",
+  "method": "GET",
+  "url": "https://api.example.com/users"
+}`)
+	writeFile(t, filepath.Join(dir, "02_filtered.json"), `{
+  "name": "List Active Users",
+  "method": "GET",
+  "url": "https://api.example.com/users?active=true"
+}`)
+
+	outPath := filepath.Join(t.TempDir(), "users.rio.yaml")
+	res, err := convert.Convert(context.Background(), convert.Options{
+		Inputs: []string{dir},
+		Output: outPath,
+	})
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	if len(res.Converted) != 2 {
+		t.Fatalf("expected 2 converted entries, got %d", len(res.Converted))
+	}
+	if res.Converted[0].Case != "" {
+		t.Errorf("expected empty Case for headerless/queryless/bodyless spec, got %q", res.Converted[0].Case)
+	}
+	if res.Converted[1].Case == "" {
+		t.Errorf("expected non-empty Case for parameterized spec")
+	}
+
+	doc, err := openapi.Load(context.Background(), outPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	for _, entry := range res.Converted {
+		if _, err := doc.Resolve(entry.OperationID, openapi.ResolveOptions{Example: entry.Case}); err != nil {
+			t.Errorf("Resolve(%q, example=%q) failed: %v", entry.OperationID, entry.Case, err)
+		}
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
