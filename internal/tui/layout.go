@@ -41,23 +41,33 @@ type Layout struct {
 	Height       int
 	HeaderHeight int
 	HelpHeight   int
+	StatusHeight int
 	Specs        Rect
 	Request      Rect
 	Response     Rect
 }
 
 func ComputeLayout(width, height int, fullHelp bool) Layout {
+	return computeLayout(width, height, fullHelp, false)
+}
+
+func computeLayout(width, height int, fullHelp, hasStatus bool) Layout {
 	helpHeight := 1
 	if fullHelp {
 		helpHeight = 4
 	}
 	headerHeight := 1
+	statusHeight := 0
+	if hasStatus {
+		statusHeight = 1
+	}
 
 	layout := Layout{
 		Width:        width,
 		Height:       height,
 		HeaderHeight: headerHeight,
 		HelpHeight:   helpHeight,
+		StatusHeight: statusHeight,
 	}
 
 	if width < MinTerminalWidth || height < MinTerminalHeight {
@@ -65,7 +75,7 @@ func ComputeLayout(width, height int, fullHelp bool) Layout {
 		return layout
 	}
 
-	bodyHeight := max(height-headerHeight-helpHeight, 9)
+	bodyHeight := max(height-headerHeight-helpHeight-statusHeight, 9)
 
 	if width >= SideBySideMinWidth {
 		layout.Mode = LayoutSideBySide

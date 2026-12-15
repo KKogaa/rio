@@ -84,8 +84,7 @@ func (m Model) handleServerPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		m.cancelActiveRun()
-		m.quitting = true
-		return m, tea.Quit
+		return m, m.quit()
 	case tea.KeyEsc:
 		m.serverPrompt = nil
 		return m, nil

@@ -388,8 +388,7 @@ func (m Model) handleContractsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		m.cancelActiveRun()
 		m.contractsView.Cancel()
-		m.quitting = true
-		return m, tea.Quit
+		return m, m.quit()
 	}
 
 	if m.contractsView.phase == phaseEditingURL {
