@@ -145,7 +145,7 @@ func TestGenerateJSONAndRunWithRioSend(t *testing.T) {
 			t.Fatalf("rio send %s %s --example %s failed: %v", genResult.Document, c.Operation, c.Name, err)
 		}
 
-		var sendResult send.SendOutput
+		var sendResult cli.SendOutput
 		if err := json.Unmarshal(sendOut.Bytes(), &sendResult); err != nil {
 			t.Fatalf("unmarshal send JSON output: %v\nraw: %s", err, sendOut.String())
 		}
