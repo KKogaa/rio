@@ -2,17 +2,9 @@ package core
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
-)
-
-var (
-	ErrSpecNotFound = errors.New("spec not found")
-	ErrInvalidSpec  = errors.New("invalid rio spec")
 )
 
 type ErrorKind string
@@ -55,34 +47,6 @@ type Response struct {
 	RawBody     string        `json:"raw_body"`
 	ContentType string        `json:"content_type"`
 	Duration    time.Duration `json:"duration"`
-}
-
-type Spec struct {
-	Filename string   `json:"filename"`
-	SpecName string   `json:"spec_name"`
-	Hash     [32]byte `json:"hash"`
-	Request  Request  `json:"request"`
-}
-
-func CreateSpec(request Request, filename string) (Spec, error) {
-	jsonData, err := json.Marshal(request)
-	if err != nil {
-		return Spec{}, fmt.Errorf("marshal spec %s: %w", filename, err)
-	}
-
-	return Spec{
-		Filename: filename,
-		SpecName: request.Name,
-		Hash:     sha256.Sum256(jsonData),
-		Request:  request,
-	}, nil
-}
-
-type Store interface {
-	Load(path string) (Request, error)
-	Save(path string, req Request) (string, error)
-	List(dir string) ([]Spec, error)
-	FindByName(dir, name string) (Spec, error)
 }
 
 type Executor interface {
