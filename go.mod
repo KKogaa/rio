@@ -11,6 +11,7 @@ require (
 	github.com/mattn/go-isatty v0.0.20
 	github.com/spf13/cobra v1.8.1
 	github.com/tidwall/pretty v1.2.1
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
