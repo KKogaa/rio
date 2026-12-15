@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -504,6 +505,15 @@ func TestNetworkAndTimeoutErrorsRenderInline(t *testing.T) {
 			},
 			wantText: "[ERROR: timeout]",
 		},
+		{
+			name: "nil wrapped error",
+			err: &core.RequestError{
+				Kind:   core.ErrKindNetwork,
+				Method: "GET",
+				URL:    "http://127.0.0.1:1/nil",
+			},
+			wantText: "[ERROR: network]",
+		},
 	}
 
 	for _, tc := range cases {
@@ -570,5 +580,96 @@ func TestReloadSpecsMsgRefreshesAndSelectsSpec(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "http://localhost/created") {
 		t.Fatalf("expected request pane to reflect newly selected spec, got:\n%s", m.View())
+	}
+}
+
+func TestCancelInvalidatesStaleCompletionMsg(t *testing.T) {
+	spec := makeTestSpec(t, "race.json", core.Request{
+		Name:   "race-call",
+		Method: "GET",
+		URL:    "http://localhost/race",
+	})
+
+	exec := &stubExecutor{
+		fn: func(ctx context.Context, req core.Request) (core.Response, error) {
+			return core.Response{
+				StatusCode: 200,
+				Status:     "200 OK",
+				RawBody:    `{"stale":true}`,
+				Duration:   10 * time.Millisecond,
+			}, nil
+		},
+	}
+
+	m := tui.NewModelWith(
+		tui.WithStore(&stubStore{specs: []core.Spec{spec}}),
+		tui.WithExecutor(exec),
+	)
+	m = initLoadedModel(t, m, 120, 30)
+
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(tui.Model)
+
+	var completedMsg tui.RequestCompletedMsg
+	found := false
+	for _, msg := range runBatchCmds(cmd) {
+		if cm, ok := msg.(tui.RequestCompletedMsg); ok {
+			completedMsg = cm
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("expected RequestCompletedMsg from send command")
+	}
+
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(tui.Model)
+
+	next, _ = m.Update(completedMsg)
+	m = next.(tui.Model)
+
+	view := m.View()
+	if !strings.Contains(view, "Request cancelled") {
+		t.Fatalf("expected cancelled state to remain after stale completion, got:\n%s", view)
+	}
+	if strings.Contains(view, "stale") {
+		t.Fatalf("expected stale response body to be ignored, got:\n%s", view)
+	}
+}
+
+func TestWithTimeoutConfiguresDefaultExecutor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	spec := makeTestSpec(t, "timeout.json", core.Request{
+		Name:   "timeout-spec",
+		Method: "GET",
+		URL:    srv.URL,
+	})
+
+	m := tui.NewModelWith(
+		tui.WithStore(&stubStore{specs: []core.Spec{spec}}),
+		tui.WithTimeout(40*time.Millisecond),
+	)
+	m = initLoadedModel(t, m, 120, 30)
+
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(tui.Model)
+	for _, msg := range runBatchCmds(cmd) {
+		if _, ok := msg.(tui.RequestCompletedMsg); ok {
+			next, _ = m.Update(msg)
+			m = next.(tui.Model)
+		}
+	}
+
+	view := m.View()
+	if !strings.Contains(view, "[ERROR: timeout]") {
+		t.Fatalf("expected timeout error from default executor with WithTimeout, got:\n%s", view)
 	}
 }

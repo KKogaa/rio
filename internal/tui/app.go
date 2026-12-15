@@ -101,8 +101,6 @@ func NewModelWith(opts ...Option) Model {
 	sp.Spinner = spinner.MiniDot
 
 	m := Model{
-		store:        core.NewFileStore(),
-		executor:     core.NewHTTPExecutor(cfg.Timeout),
 		specsDir:     cfg.SpecsDir,
 		timeout:      cfg.Timeout,
 		requestPane:  NewDetailPane("2 Request"),
@@ -119,6 +117,13 @@ func NewModelWith(opts ...Option) Model {
 		if opt != nil {
 			opt(&m)
 		}
+	}
+
+	if m.store == nil {
+		m.store = core.NewFileStore()
+	}
+	if m.executor == nil {
+		m.executor = core.NewHTTPExecutor(m.timeout)
 	}
 
 	m.specList = NewSpecList(m.specsDir)
@@ -352,6 +357,9 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 func (m *Model) cancelActiveRun() {
 	if m.cancelRun != nil {
 		m.cancelRun()
+	}
+	if m.inFlight {
+		m.runID++
 	}
 	m.clearInFlight()
 }

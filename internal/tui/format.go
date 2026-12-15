@@ -90,8 +90,12 @@ func FormatError(err error, width int, styles Styles) string {
 			b.WriteString(styles.Muted.Render(wrapLine(strings.TrimSpace(reqErr.Method+" "+reqErr.URL), width)))
 			b.WriteString("\n")
 		}
+		detail := reqErr.Error()
+		if reqErr.Err != nil {
+			detail = reqErr.Err.Error()
+		}
 		b.WriteString("\n")
-		b.WriteString(styles.ErrorBody.Render(wrapBlock(reqErr.Err.Error(), width)))
+		b.WriteString(styles.ErrorBody.Render(wrapBlock(detail, width)))
 		return b.String()
 	}
 
