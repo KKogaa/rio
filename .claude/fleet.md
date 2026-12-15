@@ -20,7 +20,7 @@
 ## Safety Limits
 
 - Never hit external hosts in tests; use `net/http/httptest` servers only.
-- Never break backward compatibility with existing v0 JSON spec files (`name`, `method`, `url`, `headers`, `body`).
+- OpenAPI is the only request format `rio` reads, writes, and generates; the legacy v0 JSON spec format (`name`, `method`, `url`, `headers`, `body`) is deprecated and removed by #41 (do not extend it).
 - Keep `cmd/root.go` subcommand registration clean (one `root.AddCommand(...)` line per subcommand) so parallel workers can add subcommands cleanly.
 
 ## Review Checklist

@@ -377,3 +377,57 @@ func TestParseSpecBytesMalformedContractReturnsParseError(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeSpecBytesAndHelpers(t *testing.T) {
+	spec := `
+openapi: "3.0.3"
+components:
+  schemas:
+    Item:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 7
+        name:
+          type: string
+          default: widget
+paths:
+  /items:
+    get:
+      responses:
+        200:
+          description: OK
+`
+	raw, err := contracts.DecodeSpecBytes([]byte(spec), "items.yaml")
+	if err != nil {
+		t.Fatalf("DecodeSpecBytes failed: %v", err)
+	}
+	if raw.Version != contracts.SpecVersionOpenAPI3 {
+		t.Fatalf("expected openapi3 version, got %q", raw.Version)
+	}
+	if raw.Source != "items.yaml" {
+		t.Fatalf("expected source items.yaml, got %q", raw.Source)
+	}
+
+	resolved, err := raw.ResolveRef(map[string]any{"$ref": "#/components/schemas/Item"})
+	if err != nil {
+		t.Fatalf("ResolveRef failed: %v", err)
+	}
+	if resolved["type"] != "object" {
+		t.Fatalf("expected object schema, got %#v", resolved)
+	}
+
+	sample := raw.SynthesizeSchema(map[string]any{"$ref": "#/components/schemas/Item"})
+	wantSample := map[string]any{"id": 7, "name": "widget"}
+	if !reflect.DeepEqual(sample, wantSample) {
+		t.Fatalf("SynthesizeSchema mismatch: got %#v want %#v", sample, wantSample)
+	}
+
+	if got := contracts.FormatScalar(42); got != "42" {
+		t.Fatalf("FormatScalar(42) = %q, want 42", got)
+	}
+	if got := contracts.FormatScalar(true); got != "true" {
+		t.Fatalf("FormatScalar(true) = %q, want true", got)
+	}
+}
