@@ -61,6 +61,10 @@ description: Use the rio CLI to list, send, create, convert, detect, and generat
 
 See `references/spec-format.md` for document structure, resolution rules, and ownership details.
 
+## MCP tools
+
+When the `rio` MCP server is registered (`claude mcp add rio -- rio mcp`, Codex `[mcp_servers.rio] command = "rio" args = ["mcp"]`, OpenCode `"mcp": {"rio": {"type": "local", "command": ["rio", "mcp"]}}`), prefer its tools (`mcp__rio__list_operations`, `get_operation`, `send_operation`, `get_last_response`, `save_case`) over the CLI: they return structured results and keep the session alive on errors. Sends are limited to the document's servers; if a send fails with a host error, ask the user to restart the server with `--allow-host` or set `mcp.allowed_hosts`.
+
 ## Guidelines for Agents
 
 1. Always pass `--json` when parsing command output programmatically.

@@ -6,7 +6,7 @@
 
 - Plain `rio` attached to a TTY opens the interactive Bubble Tea TUI (`internal/tui`).
 - Plain `rio` without a TTY prints CLI usage and exits `0` without initializing terminal raw mode.
-- Subcommands (`send`, `list`, `create`, `convert`, `detect`, `generate`, `agents`, `skills`, `completion`) run non-interactively.
+- Subcommands (`send`, `list`, `create`, `convert`, `detect`, `generate`, `agents`, `skills`, `completion`, `mcp`) run non-interactively.
 
 ## Commands
 
@@ -21,13 +21,14 @@ go vet ./...
 
 - `main.go` — binary entry point calling `cmd.Execute()`.
 - `cmd/root.go` — root Cobra command, TTY vs non-TTY dispatch, and one-line subcommand registration (`root.AddCommand(...)`).
-- `cmd/{send,list,create,convert,detect,generate,agents,skills,completion}/` — CLI subcommands.
+- `cmd/{send,list,create,convert,detect,generate,agents,skills,completion,mcp}/` — CLI subcommands.
 - `internal/core/` — canonical HTTP types (`Request`, `Response`, `RequestError`) and `Executor` (`HTTPExecutor`).
 - `internal/openapi/` — OpenAPI 3.x and Swagger 2.0 document loading, operation listing, case editing, ownership checks (`x-rio-owned`), and request resolution into `core.Request`.
 - `internal/convert/` — legacy JSON request-spec migration into rio-owned OpenAPI documents (`rio convert`).
 - `internal/contracts/` — API contract discovery types and `Detector` interface.
 - `internal/generator/` — runnable OpenAPI test-case generation via AI agent harnesses (`rio generate`).
-- `internal/cli/` — shared CLI operation listing and output formatting helpers.
+- `internal/cli/` — shared CLI operation listing, send pipeline (`PrepareSend`) and output formatting helpers.
+- `internal/mcp/` — stdio MCP server (`rio mcp`) exposing list/get/send/save operations as tools.
 - `internal/tui/` — Bubble Tea TUI workbench (`Model`, `Run`) for browsing, editing, and running OpenAPI operations.
 - `internal/agent/` — pluggable AI coding agent harness types and `Runner` interface.
 - `internal/skills/` — embedded skill manager types and `Manager` interface.
