@@ -307,6 +307,29 @@ func TestExternalEditorReplacesBody(t *testing.T) {
 	}
 }
 
+func TestExternalEditAfterResetIsApplied(t *testing.T) {
+	rec := newRecorder(t)
+	deps := tui.ExternalEditorDeps{
+		Getenv: func(string) string { return "" },
+		ExecProcess: func(cmd *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+			return func() tea.Msg {
+				return cb(os.WriteFile(cmd.Args[len(cmd.Args)-1], []byte(`{"after":"reset"}`), 0o600))
+			}
+		},
+	}
+	m := newEchoModel(t, rec, false, tui.WithExternalEditorDeps(deps))
+
+	m = pressR(m, 'e')
+	m = pressType(m, tea.KeyCtrlR)
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	m = drainCmds(m, cmd)
+	m = pressType(m, tea.KeyCtrlS)
+	m = sendSelected(m)
+	if got := rec.last(t).Body; got != `{"after":"reset"}` {
+		t.Fatalf("body = %q, want the edit made after reset", got)
+	}
+}
+
 func TestExternalEditorFallsBackToEDITOR(t *testing.T) {
 	rec := newRecorder(t)
 	env := map[string]string{"EDITOR": "nano"}

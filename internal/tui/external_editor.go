@@ -94,6 +94,7 @@ func (m Model) handleExternalEditDone(msg externalEditDoneMsg) (tea.Model, tea.C
 	}
 	m.editor.bodyInput.SetValue(strings.TrimRight(string(data), "\n"))
 	m.editor.validationErr = ""
+	m.editor.resetRequested = false
 	return m, nil
 }
 

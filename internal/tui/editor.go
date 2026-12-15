@@ -286,7 +286,7 @@ func (e *Editor) renderCaseBody(b *strings.Builder, innerWidth int, styles Style
 
 	writeFieldBlock(b, "Extra Params (k=v)", e.focusIndex == idx, e.extraParamsInput.View(), styles)
 	idx++
-	writeFieldBlock(b, "Headers (Key: Value per line)", e.focusIndex == idx, e.headersInput.View(), styles)
+	writeFieldBlock(b, "Headers (Key: Value per line · merged over spec headers; deleting a line keeps the spec header)", e.focusIndex == idx, e.headersInput.View(), styles)
 	idx++
 	writeFieldBlock(b, e.bodyLabel(), e.focusIndex == idx, e.bodyInput.View(), styles)
 }
@@ -876,9 +876,12 @@ func parseBodyValue(raw string, headers map[string]string) (any, error) {
 
 	contentType := findHeaderCaseInsensitive(headers, "Content-Type")
 	if contentType == "" || isJSONContentType(contentType) {
+		if err := validateJSONBody(raw); err != nil {
+			return nil, err
+		}
 		var parsed any
 		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
-			return nil, validateJSONBody(raw)
+			return nil, fmt.Errorf("invalid JSON body: %w", err)
 		}
 		return parsed, nil
 	}
