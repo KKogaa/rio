@@ -17,6 +17,18 @@ func loadExampleDocument(t *testing.T) *openapi.Document {
 	return doc
 }
 
+func assertOperationResolves(t *testing.T, op openapi.Operation) {
+	t.Helper()
+	if _, err := op.Resolve(openapi.ResolveOptions{}); err != nil {
+		t.Fatalf("resolve default request: %v", err)
+	}
+	for _, example := range op.Examples {
+		if _, err := op.Resolve(openapi.ResolveOptions{Example: example}); err != nil {
+			t.Fatalf("resolve example %q: %v", example, err)
+		}
+	}
+}
+
 func TestExampleDocumentResolvesEveryOperation(t *testing.T) {
 	doc := loadExampleDocument(t)
 	ops := doc.Operations()
@@ -26,14 +38,7 @@ func TestExampleDocumentResolvesEveryOperation(t *testing.T) {
 
 	for _, op := range ops {
 		t.Run(op.DisplayName(), func(t *testing.T) {
-			if _, err := op.Resolve(openapi.ResolveOptions{}); err != nil {
-				t.Fatalf("resolve default request: %v", err)
-			}
-			for _, example := range op.Examples {
-				if _, err := op.Resolve(openapi.ResolveOptions{Example: example}); err != nil {
-					t.Fatalf("resolve example %q: %v", example, err)
-				}
-			}
+			assertOperationResolves(t, op)
 		})
 	}
 }
