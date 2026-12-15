@@ -2,99 +2,161 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/KKogaa/rio/internal/cli"
-	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/fatih/color"
 )
 
-func TestDiscoverSpecsWalksNestedFoldersAndSkipsInvalid(t *testing.T) {
+const sampleOpenAPIYAML = `openapi: 3.0.3
+info:
+  title: Users API
+  version: "1.0"
+servers:
+  - url: https://api.example.com
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      summary: Fetch one user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          examples:
+            ada:
+              value: "42"
+            grace:
+              value: "7"
+      responses:
+        "200":
+          description: OK
+`
+
+const sampleSwaggerJSON = `{
+  "swagger": "2.0",
+  "info": {"title": "Pets", "version": "1.0"},
+  "host": "pets.example.com",
+  "schemes": ["https"],
+  "paths": {
+    "/pets": {
+      "get": {
+        "operationId": "listPets",
+        "summary": "List pets",
+        "responses": {"200": {"description": "OK"}}
+      }
+    }
+  }
+}`
+
+func TestDiscoverOperationsWalksNestedOpenAPIAndSkipsInvalid(t *testing.T) {
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "root.json"), `{"name":"Root Spec","method":"GET","url":"http://localhost/root"}`)
-	writeFile(t, filepath.Join(dir, "nested", "users", "create.json"), `{"name":"Create User","method":"POST","url":"http://localhost/users"}`)
-	writeFile(t, filepath.Join(dir, "nested", "broken.json"), `{invalid`)
+	writeFile(t, filepath.Join(dir, "api.yaml"), sampleOpenAPIYAML)
+	writeFile(t, filepath.Join(dir, "nested", "pets.json"), sampleSwaggerJSON)
+	writeFile(t, filepath.Join(dir, "nested", "broken.yml"), "openapi: [not valid")
 	writeFile(t, filepath.Join(dir, "nested", "package.json"), `{"name":"pkg","version":"1.0.0"}`)
-	writeFile(t, filepath.Join(dir, "node_modules", "ignored.json"), `{"name":"Ignored","method":"GET","url":"http://localhost/ignored"}`)
-	writeFile(t, filepath.Join(dir, ".git", "ignored.json"), `{"name":"GitIgnored","method":"GET","url":"http://localhost/git"}`)
+	writeFile(t, filepath.Join(dir, "nested", "legacy.json"), `{"name":"Old","method":"GET","url":"http://localhost/old"}`)
+	writeFile(t, filepath.Join(dir, "notes.txt"), "not openapi")
+	writeFile(t, filepath.Join(dir, "node_modules", "ignored.yaml"), sampleOpenAPIYAML)
+	writeFile(t, filepath.Join(dir, ".git", "ignored.yaml"), sampleOpenAPIYAML)
 
-	specs, err := cli.DiscoverSpecs(dir, core.NewFileStore())
+	ops, err := cli.DiscoverOperations(context.Background(), dir)
 	if err != nil {
-		t.Fatalf("DiscoverSpecs returned error: %v", err)
+		t.Fatalf("DiscoverOperations returned error: %v", err)
 	}
 
-	if len(specs) != 2 {
-		t.Fatalf("expected 2 specs, got %d: %+v", len(specs), specs)
+	if len(ops) != 2 {
+		t.Fatalf("expected 2 operations, got %d: %+v", len(ops), ops)
 	}
 
-	if specs[0].Filename != "nested/users/create.json" || specs[0].SpecName != "Create User" {
-		t.Fatalf("unexpected first spec: %+v", specs[0])
+	if ops[0].Document != "api.yaml" || ops[0].OperationID != "getUser" || ops[0].Method != "GET" || ops[0].Path != "/users/{id}" || ops[0].Summary != "Fetch one user" {
+		t.Fatalf("unexpected first operation: %+v", ops[0])
 	}
-	if specs[1].Filename != "root.json" || specs[1].SpecName != "Root Spec" {
-		t.Fatalf("unexpected second spec: %+v", specs[1])
+	if !slices.Equal(ops[0].Examples, []string{"ada", "grace"}) {
+		t.Fatalf("expected examples [ada grace], got %v", ops[0].Examples)
+	}
+
+	if ops[1].Document != "nested/pets.json" || ops[1].OperationID != "listPets" || ops[1].Method != "GET" || ops[1].Path != "/pets" {
+		t.Fatalf("unexpected second operation: %+v", ops[1])
 	}
 }
 
-func TestResolveSpecByPathAndName(t *testing.T) {
+func TestDiscoverOperationsRespectsCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := cli.DiscoverOperations(ctx, t.TempDir())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestLoadDocumentOpenAPIAndLegacyDetection(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "api", "create_user.json"), `{"name":"Create User","method":"POST","url":"http://localhost/users"}`)
-	writeFile(t, filepath.Join(dir, "broken.json"), `{not-json`)
+	writeFile(t, filepath.Join(dir, "api", "users.yaml"), sampleOpenAPIYAML)
+	writeFile(t, filepath.Join(dir, "legacy.json"), `{"name":"Create User","method":"POST","url":"http://localhost/users"}`)
+	writeFile(t, filepath.Join(dir, "other.json"), `{"hello":"world"}`)
 
-	store := core.NewFileStore()
-
-	byPositionalName, err := cli.ResolveSpec(dir, "Create User", false, store)
+	doc, rel, err := cli.LoadDocument(context.Background(), dir, filepath.Join("api", "users.yaml"))
 	if err != nil {
-		t.Fatalf("ResolveSpec by positional name failed: %v", err)
+		t.Fatalf("LoadDocument failed: %v", err)
 	}
-	if byPositionalName.SpecName != "Create User" || byPositionalName.Filename != "api/create_user.json" {
-		t.Fatalf("unexpected spec: %+v", byPositionalName)
+	if rel != "api/users.yaml" {
+		t.Fatalf("expected rel path api/users.yaml, got %q", rel)
 	}
-
-	byFlagName, err := cli.ResolveSpec(dir, "Create User", true, store)
-	if err != nil {
-		t.Fatalf("ResolveSpec by --name failed: %v", err)
-	}
-	if byFlagName.SpecName != "Create User" {
-		t.Fatalf("unexpected spec: %+v", byFlagName)
+	if len(doc.Operations()) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(doc.Operations()))
 	}
 
-	byPath, err := cli.ResolveSpec(dir, filepath.Join("api", "create_user.json"), false, store)
-	if err != nil {
-		t.Fatalf("ResolveSpec by path failed: %v", err)
+	_, _, err = cli.LoadDocument(context.Background(), dir, "legacy.json")
+	if !errors.Is(err, cli.ErrLegacySpecFormat) {
+		t.Fatalf("expected ErrLegacySpecFormat, got %v", err)
 	}
-	if byPath.SpecName != "Create User" {
-		t.Fatalf("unexpected spec: %+v", byPath)
-	}
-
-	_, err = cli.ResolveSpec(dir, "broken.json", false, store)
-	if !errors.Is(err, core.ErrInvalidSpec) {
-		t.Fatalf("expected ErrInvalidSpec for malformed file, got %v", err)
+	if !strings.Contains(err.Error(), "rio convert") {
+		t.Fatalf("expected legacy error to mention rio convert, got %q", err.Error())
 	}
 
-	_, err = cli.ResolveSpec(dir, "Unknown Spec", false, store)
-	if !errors.Is(err, core.ErrSpecNotFound) {
-		t.Fatalf("expected ErrSpecNotFound for unknown spec, got %v", err)
+	_, _, err = cli.LoadDocument(context.Background(), dir, "other.json")
+	if !errors.Is(err, openapi.ErrNotOpenAPI) {
+		t.Fatalf("expected ErrNotOpenAPI, got %v", err)
+	}
+
+	_, _, err = cli.LoadDocument(context.Background(), dir, "missing.yaml")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist, got %v", err)
 	}
 }
 
 func TestCommandErrorJSONAndPlainFormatting(t *testing.T) {
-	plain := cli.NewCommandError(false, cli.ErrKindSpecNotFound, "spec not found: foo", core.ErrSpecNotFound)
-	if plain.Error() != "spec not found: foo" {
+	plain := cli.NewCommandError(false, cli.ErrKindOperationNotFound, "operation not found: foo", openapi.ErrOperationNotFound)
+	if plain.Error() != "operation not found: foo" {
 		t.Fatalf("unexpected plain error: %q", plain.Error())
 	}
 
-	jsonErr := cli.NewCommandError(true, cli.ErrKindSpecNotFound, "spec not found: foo", core.ErrSpecNotFound)
+	jsonErr := &cli.CommandError{
+		JSONMode: true,
+		Detail: cli.ErrorDetail{
+			Kind:      cli.ErrKindOperationNotFound,
+			Message:   "operation not found: foo",
+			Target:    "foo",
+			Available: []string{"getUser", "createUser"},
+		},
+		Err: openapi.ErrOperationNotFound,
+	}
 	var payload cli.ErrorPayload
 	if err := json.Unmarshal([]byte(jsonErr.Error()), &payload); err != nil {
 		t.Fatalf("expected valid json error, got %q: %v", jsonErr.Error(), err)
 	}
-	if payload.Error.Kind != cli.ErrKindSpecNotFound || payload.Error.Message != "spec not found: foo" {
+	if payload.Error.Kind != cli.ErrKindOperationNotFound || !slices.Equal(payload.Error.Available, []string{"getUser", "createUser"}) {
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
 }

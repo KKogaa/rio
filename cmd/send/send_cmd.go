@@ -2,22 +2,25 @@ package send
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/KKogaa/rio/internal/cli"
 	"github.com/KKogaa/rio/internal/config"
+	"github.com/KKogaa/rio/internal/contracts"
 	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
 type Options struct {
-	Store    core.Store
 	Executor core.Executor
 	WorkDir  string
 }
@@ -28,12 +31,13 @@ type SendOutput struct {
 }
 
 type RequestSummary struct {
-	Name    string            `json:"name"`
-	Path    string            `json:"path,omitempty"`
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Body    any               `json:"body,omitempty"`
+	Name        string            `json:"name"`
+	Document    string            `json:"document,omitempty"`
+	OperationID string            `json:"operation_id,omitempty"`
+	Method      string            `json:"method"`
+	URL         string            `json:"url"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Body        any               `json:"body,omitempty"`
 }
 
 type ResponseSummary struct {
@@ -51,44 +55,37 @@ var SendCmd = NewCommand(Options{})
 func NewCommand(opts Options) *cobra.Command {
 	var (
 		verbose          bool
-		requestName      string
 		jsonOutput       bool
 		failOnHTTPStatus bool
+		serverOverride   string
+		paramOverrides   []string
+		headerOverrides  []string
+		bodyOverride     string
+		exampleOverride  string
 	)
 
 	cmd := &cobra.Command{
-		Use:           "send [spec-name-or-path]",
-		Short:         "Sends an HTTP request based on a rio spec",
+		Use:           "send <document> <operation>",
+		Short:         "Send an HTTP request for an OpenAPI operation",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-			if len(args) > 0 {
-				return nil, cobra.ShellCompDirectiveNoFileComp
+			if len(args) == 0 {
+				return nil, cobra.ShellCompDirectiveDefault
 			}
-			return completeSpecNames(opts, toComplete), cobra.ShellCompDirectiveDefault
+			if len(args) == 1 {
+				return completeOperationNames(cmd.Context(), opts, args[0], toComplete), cobra.ShellCompDirectiveNoFileComp
+			}
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, byName, err := parseTarget(requestName, args, jsonOutput)
-			if err != nil {
-				return err
-			}
-
 			dir := opts.WorkDir
 			if dir == "" {
+				var err error
 				dir, err = os.Getwd()
 				if err != nil {
 					return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
 				}
-			}
-
-			spec, err := cli.ResolveSpec(dir, target, byName, opts.Store)
-			if err != nil {
-				return wrapResolveError(jsonOutput, target, err)
-			}
-
-			executor := opts.Executor
-			if executor == nil {
-				executor = core.NewHTTPExecutor(config.DefaultConfig().Timeout)
 			}
 
 			ctx := cmd.Context()
@@ -96,19 +93,69 @@ func NewCommand(opts Options) *cobra.Command {
 				ctx = context.Background()
 			}
 
-			resp, err := executor.Execute(ctx, spec.Request)
+			if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
+				if _, _, loadErr := cli.LoadDocument(ctx, dir, args[0]); errors.Is(loadErr, cli.ErrLegacySpecFormat) {
+					return classifyLoadError(jsonOutput, args[0], loadErr)
+				}
+			}
+
+			docPath, selector, err := parseSendArgs(args, jsonOutput)
+			if err != nil {
+				return err
+			}
+
+			params, err := parseParamOverrides(paramOverrides, jsonOutput)
+			if err != nil {
+				return err
+			}
+
+			headers, err := parseHeaderOverrides(headerOverrides, jsonOutput)
+			if err != nil {
+				return err
+			}
+
+			body, hasBody := parseBodyOverride(bodyOverride, cmd.Flags().Changed("body"))
+
+			doc, relPath, err := cli.LoadDocument(ctx, dir, docPath)
+			if err != nil {
+				return classifyLoadError(jsonOutput, docPath, err)
+			}
+
+			op, err := doc.Operation(selector)
+			if err != nil {
+				return classifyResolveError(jsonOutput, doc, selector, err)
+			}
+
+			req, err := op.Resolve(openapi.ResolveOptions{
+				Server:  serverOverride,
+				Example: exampleOverride,
+				Params:  params,
+				Headers: headers,
+				Body:    body,
+				HasBody: hasBody,
+			})
+			if err != nil {
+				return classifyResolveError(jsonOutput, doc, selector, err)
+			}
+
+			executor := opts.Executor
+			if executor == nil {
+				executor = core.NewHTTPExecutor(config.DefaultConfig().Timeout)
+			}
+
+			resp, err := executor.Execute(ctx, req)
 			if err != nil {
 				return cli.FromRequestError(jsonOutput, err)
 			}
 
-			payload := buildSendOutput(spec, resp)
+			payload := buildSendOutput(relPath, op, req, resp)
 			out := cmd.OutOrStdout()
 			if jsonOutput {
 				if err := cli.WriteJSON(out, payload); err != nil {
 					return cli.NewCommandError(true, cli.ErrKindIO, err.Error(), err)
 				}
 			} else {
-				if err := writeHumanOutput(out, spec.Request, payload.Response, verbose); err != nil {
+				if err := writeHumanOutput(out, req, payload.Response, verbose); err != nil {
 					return cli.NewCommandError(false, cli.ErrKindIO, err.Error(), err)
 				}
 			}
@@ -119,8 +166,8 @@ func NewCommand(opts Options) *cobra.Command {
 					Detail: cli.ErrorDetail{
 						Kind:       cli.ErrKindHTTPStatus,
 						Message:    fmt.Sprintf("request returned HTTP %s", resp.Status),
-						Method:     spec.Request.Method,
-						URL:        spec.Request.URL,
+						Method:     req.Method,
+						URL:        req.URL,
 						StatusCode: resp.StatusCode,
 					},
 				}
@@ -131,38 +178,102 @@ func NewCommand(opts Options) *cobra.Command {
 	}
 
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show verbose output")
-	cmd.Flags().StringVarP(&requestName, "name", "n", "", "Execute a request by spec name")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output request summary and response as JSON")
 	cmd.Flags().BoolVar(&failOnHTTPStatus, "fail", false, "Exit non-zero on HTTP 4xx or 5xx responses")
-
-	_ = cmd.RegisterFlagCompletionFunc("name", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return completeSpecNames(opts, toComplete), cobra.ShellCompDirectiveNoFileComp
-	})
+	cmd.Flags().StringVar(&serverOverride, "server", "", "Override the OpenAPI server URL")
+	cmd.Flags().StringArrayVar(&paramOverrides, "param", nil, "Override a parameter value (name=value, repeatable)")
+	cmd.Flags().StringArrayVar(&headerOverrides, "header", nil, "Override or add a request header ('Name: value', repeatable)")
+	cmd.Flags().StringVar(&bodyOverride, "body", "", "Override the request body (JSON or raw string)")
+	cmd.Flags().StringVar(&exampleOverride, "example", "", "Select a named example from the operation")
 
 	return cmd
 }
 
-func parseTarget(requestName string, args []string, jsonOutput bool) (string, bool, error) {
-	if requestName != "" && len(args) > 0 {
-		return "", false, cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, "specify either --name or a positional spec argument, not both", nil)
+func parseSendArgs(args []string, jsonOutput bool) (string, string, error) {
+	if len(args) != 2 {
+		return "", "", cli.NewCommandError(
+			jsonOutput,
+			cli.ErrKindInvalidArgument,
+			"expected <document> and <operation> (operationId or 'METHOD /path')",
+			nil,
+		)
 	}
-	if requestName != "" {
-		return requestName, true, nil
+	if strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" {
+		return "", "", cli.NewCommandError(
+			jsonOutput,
+			cli.ErrKindInvalidArgument,
+			"document path and operation selector must be non-empty",
+			nil,
+		)
 	}
-	if len(args) == 0 {
-		return "", false, cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, "no spec name or file path provided", nil)
-	}
-	if len(args) > 1 {
-		return "", false, cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, "expected at most one spec name or file path", nil)
-	}
-	return args[0], false, nil
+	return args[0], args[1], nil
 }
 
-func wrapResolveError(jsonOutput bool, target string, err error) *cli.CommandError {
+func parseParamOverrides(raw []string, jsonOutput bool) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	params := make(map[string]string, len(raw))
+	for _, entry := range raw {
+		name, value, found := strings.Cut(entry, "=")
+		name = strings.TrimSpace(name)
+		if !found || name == "" {
+			return nil, cli.NewCommandError(
+				jsonOutput,
+				cli.ErrKindInvalidArgument,
+				fmt.Sprintf("invalid --param %q: expected name=value", entry),
+				nil,
+			)
+		}
+		params[name] = value
+	}
+	return params, nil
+}
+
+func parseHeaderOverrides(raw []string, jsonOutput bool) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	headers := make(map[string]string, len(raw))
+	for _, entry := range raw {
+		name, value, found := strings.Cut(entry, ":")
+		name = strings.TrimSpace(name)
+		if !found || name == "" {
+			return nil, cli.NewCommandError(
+				jsonOutput,
+				cli.ErrKindInvalidArgument,
+				fmt.Sprintf("invalid --header %q: expected 'Name: value'", entry),
+				nil,
+			)
+		}
+		headers[name] = strings.TrimSpace(value)
+	}
+	return headers, nil
+}
+
+func parseBodyOverride(raw string, changed bool) (any, bool) {
+	if !changed {
+		return nil, false
+	}
+	if raw == "" {
+		return nil, true
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
+		return decoded, true
+	}
+	return raw, true
+}
+
+func classifyLoadError(jsonOutput bool, docPath string, err error) *cli.CommandError {
 	kind := cli.ErrKindIO
-	if errors.Is(err, core.ErrSpecNotFound) {
+	var parseErr *contracts.ParseError
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		kind = cli.ErrKindSpecNotFound
-	} else if errors.Is(err, core.ErrInvalidSpec) {
+	case errors.Is(err, cli.ErrLegacySpecFormat):
+		kind = cli.ErrKindLegacySpecFormat
+	case errors.Is(err, openapi.ErrNotOpenAPI) || errors.As(err, &parseErr):
 		kind = cli.ErrKindInvalidSpec
 	}
 	return &cli.CommandError{
@@ -170,25 +281,115 @@ func wrapResolveError(jsonOutput bool, target string, err error) *cli.CommandErr
 		Detail: cli.ErrorDetail{
 			Kind:    kind,
 			Message: err.Error(),
-			Target:  target,
+			Target:  docPath,
 		},
 		Err: err,
 	}
 }
 
-func buildSendOutput(spec core.Spec, resp core.Response) SendOutput {
+func classifyResolveError(jsonOutput bool, doc *openapi.Document, selector string, err error) *cli.CommandError {
+	var opNotFound *openapi.OperationNotFoundError
+	if errors.As(err, &opNotFound) {
+		available := availableOperations(doc)
+		msg := opNotFound.Error()
+		if len(available) > 0 {
+			msg = fmt.Sprintf("%s (available: %s)", msg, strings.Join(available, ", "))
+		}
+		return &cli.CommandError{
+			JSONMode: jsonOutput,
+			Detail: cli.ErrorDetail{
+				Kind:      cli.ErrKindOperationNotFound,
+				Message:   msg,
+				Target:    selector,
+				Available: available,
+			},
+			Err: err,
+		}
+	}
+
+	var exNotFound *openapi.ExampleNotFoundError
+	if errors.As(err, &exNotFound) {
+		return &cli.CommandError{
+			JSONMode: jsonOutput,
+			Detail: cli.ErrorDetail{
+				Kind:      cli.ErrKindExampleNotFound,
+				Message:   exNotFound.Error(),
+				Target:    exNotFound.Example,
+				Available: slices.Clone(exNotFound.Available),
+			},
+			Err: err,
+		}
+	}
+
+	var missingParam *openapi.MissingParameterError
+	if errors.As(err, &missingParam) {
+		return &cli.CommandError{
+			JSONMode: jsonOutput,
+			Detail: cli.ErrorDetail{
+				Kind:      cli.ErrKindMissingParameter,
+				Message:   missingParam.Error(),
+				Target:    missingParam.Operation,
+				Parameter: missingParam.Parameter,
+				Location:  string(missingParam.Location),
+			},
+			Err: err,
+		}
+	}
+
+	var missingServer *openapi.MissingServerURLError
+	if errors.As(err, &missingServer) {
+		return &cli.CommandError{
+			JSONMode: jsonOutput,
+			Detail: cli.ErrorDetail{
+				Kind:      cli.ErrKindMissingServerURL,
+				Message:   missingServer.Error(),
+				Target:    missingServer.Operation,
+				Available: slices.Clone(missingServer.Servers),
+			},
+			Err: err,
+		}
+	}
+
+	return &cli.CommandError{
+		JSONMode: jsonOutput,
+		Detail: cli.ErrorDetail{
+			Kind:    cli.ErrKindInvalidSpec,
+			Message: err.Error(),
+			Target:  selector,
+		},
+		Err: err,
+	}
+}
+
+func availableOperations(doc *openapi.Document) []string {
+	if doc == nil {
+		return nil
+	}
+	ops := doc.Operations()
+	if len(ops) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(ops))
+	for _, op := range ops {
+		names = append(names, op.DisplayName())
+	}
+	return names
+}
+
+func buildSendOutput(document string, op openapi.Operation, req core.Request, resp core.Response) SendOutput {
 	headers := resp.Headers
 	if headers == nil {
 		headers = http.Header{}
 	}
 	return SendOutput{
 		Request: RequestSummary{
-			Name:    spec.Request.Name,
-			Path:    spec.Filename,
-			Method:  spec.Request.Method,
-			URL:     spec.Request.URL,
-			Headers: spec.Request.Headers,
-			Body:    spec.Request.Body,
+			Name:        req.Name,
+			Document:    document,
+			OperationID: op.OperationID,
+			Method:      req.Method,
+			URL:         req.URL,
+			Headers:     req.Headers,
+			Body:        req.Body,
 		},
 		Response: ResponseSummary{
 			StatusCode:  resp.StatusCode,
@@ -215,7 +416,7 @@ func writeHumanOutput(out io.Writer, req core.Request, resp ResponseSummary, ver
 	return cli.WritePrettyJSON(out, resp, useColor)
 }
 
-func completeSpecNames(opts Options, toComplete string) []string {
+func completeOperationNames(ctx context.Context, opts Options, docPath, toComplete string) []string {
 	dir := opts.WorkDir
 	if dir == "" {
 		var err error
@@ -224,14 +425,16 @@ func completeSpecNames(opts Options, toComplete string) []string {
 			return nil
 		}
 	}
-	specs, err := cli.DiscoverSpecs(dir, opts.Store)
+	doc, _, err := cli.LoadDocument(ctx, dir, docPath)
 	if err != nil {
 		return nil
 	}
-	names := make([]string, 0, len(specs))
-	for _, spec := range specs {
-		if strings.HasPrefix(spec.SpecName, toComplete) {
-			names = append(names, spec.SpecName)
+	ops := doc.Operations()
+	names := make([]string, 0, len(ops))
+	for _, op := range ops {
+		name := op.DisplayName()
+		if strings.HasPrefix(name, toComplete) {
+			names = append(names, name)
 		}
 	}
 	return names

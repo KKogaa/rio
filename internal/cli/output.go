@@ -14,11 +14,16 @@ import (
 )
 
 const (
-	ErrKindInvalidArgument = "invalid_argument"
-	ErrKindSpecNotFound    = "spec_not_found"
-	ErrKindInvalidSpec     = "invalid_spec"
-	ErrKindHTTPStatus      = "http_status"
-	ErrKindIO              = "io_error"
+	ErrKindInvalidArgument   = "invalid_argument"
+	ErrKindSpecNotFound      = "spec_not_found"
+	ErrKindInvalidSpec       = "invalid_spec"
+	ErrKindLegacySpecFormat  = "legacy_spec_format"
+	ErrKindOperationNotFound = "operation_not_found"
+	ErrKindExampleNotFound   = "example_not_found"
+	ErrKindMissingParameter  = "missing_parameter"
+	ErrKindMissingServerURL  = "missing_server_url"
+	ErrKindHTTPStatus        = "http_status"
+	ErrKindIO                = "io_error"
 )
 
 type ErrorPayload struct {
@@ -26,12 +31,15 @@ type ErrorPayload struct {
 }
 
 type ErrorDetail struct {
-	Kind       string `json:"kind"`
-	Message    string `json:"message"`
-	Target     string `json:"target,omitempty"`
-	Method     string `json:"method,omitempty"`
-	URL        string `json:"url,omitempty"`
-	StatusCode int    `json:"status_code,omitempty"`
+	Kind       string   `json:"kind"`
+	Message    string   `json:"message"`
+	Target     string   `json:"target,omitempty"`
+	Method     string   `json:"method,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	StatusCode int      `json:"status_code,omitempty"`
+	Parameter  string   `json:"parameter,omitempty"`
+	Location   string   `json:"location,omitempty"`
+	Available  []string `json:"available,omitempty"`
 }
 
 type CommandError struct {

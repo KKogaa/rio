@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,12 +13,64 @@ import (
 	"github.com/KKogaa/rio/internal/cli"
 )
 
-func TestListJSONIncludesNestedSpecsWithZeroANSI(t *testing.T) {
+const usersOpenAPIYAML = `openapi: 3.0.3
+info:
+  title: Users
+  version: "1.0"
+servers:
+  - url: http://localhost:8080
+paths:
+  /users:
+    post:
+      operationId: createUser
+      summary: Create a user
+      requestBody:
+        content:
+          application/json:
+            examples:
+              admin:
+                value:
+                  name: Ada
+              guest:
+                value:
+                  name: Guest
+      responses:
+        "201":
+          description: Created
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+`
+
+const petsSwaggerJSON = `{
+  "swagger": "2.0",
+  "info": {"title": "Pets", "version": "1.0"},
+  "host": "localhost:8080",
+  "schemes": ["http"],
+  "paths": {
+    "/pets/{id}": {
+      "get": {
+        "operationId": "getPet",
+        "summary": "Get pet",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "type": "string", "x-example": "1"}
+        ],
+        "responses": {"200": {"description": "OK"}}
+      }
+    }
+  }
+}`
+
+func TestListJSONIncludesOpenAPIOperationsAndSkipsInvalid(t *testing.T) {
 	dir := t.TempDir()
-	writeSpec(t, filepath.Join(dir, "health.json"), `{"name":"Health","method":"GET","url":"http://localhost:8080/health"}`)
-	writeSpec(t, filepath.Join(dir, "users", "create.json"), `{"name":"Create User","method":"POST","url":"http://localhost:8080/users"}`)
-	writeSpec(t, filepath.Join(dir, "package.json"), `{"name":"not-a-rio-spec"}`)
-	writeSpec(t, filepath.Join(dir, "users", "broken.json"), `{bad json`)
+	writeFile(t, filepath.Join(dir, "api.yaml"), usersOpenAPIYAML)
+	writeFile(t, filepath.Join(dir, "nested", "pets.json"), petsSwaggerJSON)
+	writeFile(t, filepath.Join(dir, "package.json"), `{"name":"not-an-openapi-doc"}`)
+	writeFile(t, filepath.Join(dir, "legacy.json"), `{"name":"Old","method":"GET","url":"http://localhost:8080"}`)
+	writeFile(t, filepath.Join(dir, "nested", "broken.yml"), `openapi: [bad`)
 
 	cmd := list.NewCommand(list.Options{WorkDir: dir})
 	var out bytes.Buffer
@@ -34,20 +87,26 @@ func TestListJSONIncludesNestedSpecsWithZeroANSI(t *testing.T) {
 		t.Fatalf("expected zero ANSI escape sequences, got %q", raw)
 	}
 
-	var got []cli.SpecSummary
+	var got []cli.OperationSummary
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("stdout is not valid JSON: %v\noutput: %s", err, raw)
 	}
 
-	if len(got) != 2 {
-		t.Fatalf("expected 2 specs, got %d: %+v", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 operations, got %d: %+v", len(got), got)
 	}
 
-	if got[0].Name != "Health" || got[0].Path != "health.json" || got[0].Method != "GET" || got[0].URL != "http://localhost:8080/health" || len(got[0].Hash) != 64 {
-		t.Fatalf("unexpected first spec summary: %+v", got[0])
+	if got[0].Document != "api.yaml" || got[0].OperationID != "" || got[0].Method != "GET" || got[0].Path != "/health" || got[0].Summary != "Health check" {
+		t.Fatalf("unexpected first operation: %+v", got[0])
 	}
-	if got[1].Name != "Create User" || got[1].Path != "users/create.json" || got[1].Method != "POST" || got[1].URL != "http://localhost:8080/users" || len(got[1].Hash) != 64 {
-		t.Fatalf("unexpected second spec summary: %+v", got[1])
+	if got[1].Document != "api.yaml" || got[1].OperationID != "createUser" || got[1].Method != "POST" || got[1].Path != "/users" || got[1].Summary != "Create a user" {
+		t.Fatalf("unexpected second operation: %+v", got[1])
+	}
+	if !slices.Equal(got[1].Examples, []string{"admin", "guest"}) {
+		t.Fatalf("expected examples [admin guest], got %v", got[1].Examples)
+	}
+	if got[2].Document != "nested/pets.json" || got[2].OperationID != "getPet" || got[2].Method != "GET" || got[2].Path != "/pets/{id}" || got[2].Summary != "Get pet" {
+		t.Fatalf("unexpected third operation: %+v", got[2])
 	}
 }
 
@@ -69,7 +128,7 @@ func TestListJSONEmptyDirOutputsEmptyArray(t *testing.T) {
 
 func TestListNonTTYDisablesANSIWithoutJSON(t *testing.T) {
 	dir := t.TempDir()
-	writeSpec(t, filepath.Join(dir, "health.json"), `{"name":"Health","method":"GET","url":"http://localhost:8080/health"}`)
+	writeFile(t, filepath.Join(dir, "api.yml"), usersOpenAPIYAML)
 
 	cmd := list.NewCommand(list.Options{WorkDir: dir})
 	var out bytes.Buffer
@@ -80,15 +139,18 @@ func TestListNonTTYDisablesANSIWithoutJSON(t *testing.T) {
 		t.Fatalf("Execute returned error: %v", err)
 	}
 
-	if strings.Contains(out.String(), "\x1b") {
-		t.Fatalf("expected no ANSI escape sequences on non-TTY, got %q", out.String())
+	rendered := out.String()
+	if strings.Contains(rendered, "\x1b") {
+		t.Fatalf("expected no ANSI escape sequences on non-TTY, got %q", rendered)
 	}
-	if !strings.Contains(out.String(), "Health") || !strings.Contains(out.String(), "health.json") {
-		t.Fatalf("expected spec details in output, got %q", out.String())
+	for _, want := range []string{"api.yml", "createUser", "POST", "/users", "admin, guest"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected %q in output, got %q", want, rendered)
+		}
 	}
 }
 
-func writeSpec(t *testing.T, path, content string) {
+func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
