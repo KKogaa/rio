@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/KKogaa/rio/internal/workflow"
+	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -30,6 +31,7 @@ const (
 	wfModeBrowse wfListMode = iota
 	wfModeNaming
 	wfModeConfirmDelete
+	wfModePick
 )
 
 type workflowState struct {
@@ -41,10 +43,15 @@ type workflowState struct {
 	nameInput textinput.Model
 	current   workflow.Workflow
 	stepIdx   int
-	run       *workflowRunState
-	nextRunID uint64
-	err       string
-	returnTo  wfLevel
+	stepMode  wfStepMode
+	stepInput textarea.Model
+	// adding is the step waiting for a workflow to be picked or named.
+	adding     *workflow.Step
+	pickCursor int
+	run        *workflowRunState
+	nextRunID  uint64
+	err        string
+	returnTo   wfLevel
 }
 
 func newWorkflowState() workflowState {
@@ -116,6 +123,7 @@ func (m Model) openWorkflowsView() (tea.Model, tea.Cmd) {
 	m.activeView = viewWorkflows
 	m.workflows.level = wfLevelList
 	m.workflows.listMode = wfModeBrowse
+	m.workflows.adding = nil
 	m.workflows.err = ""
 	return m, m.loadWorkflowsCmd("")
 }
@@ -124,6 +132,7 @@ func (m Model) openWorkflowByName(name string) (tea.Model, tea.Cmd) {
 	m.activeView = viewWorkflows
 	m.workflows.level = wfLevelList
 	m.workflows.listMode = wfModeBrowse
+	m.workflows.adding = nil
 	m.workflows.err = ""
 	return m, tea.Batch(m.loadWorkflowsCmd(name), m.loadWorkflowCmd(name, wfOpenSteps))
 }
@@ -169,6 +178,7 @@ func (m Model) handleWorkflowLoaded(msg workflowLoadedMsg) (tea.Model, tea.Cmd) 
 	m.workflows.err = ""
 	m.workflows.current = msg.Workflow
 	m.workflows.stepIdx = 0
+	m.workflows.stepMode = wfStepBrowse
 	if msg.Target == wfOpenRun {
 		return m.startWorkflowRun(msg.Workflow, wfLevelList)
 	}
@@ -231,6 +241,8 @@ func (m Model) handleWorkflowListLevelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleWorkflowNameKey(msg)
 	case wfModeConfirmDelete:
 		return m.handleWorkflowDeleteKey(msg)
+	case wfModePick:
+		return m.handleWorkflowPickKey(msg)
 	default:
 		return m.handleWorkflowListKey(msg)
 	}
@@ -253,10 +265,7 @@ func (m Model) handleWorkflowListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		return m.openSelectedWorkflow(wfOpenRun)
 	case "n":
-		wf.listMode = wfModeNaming
-		wf.nameInput = newSingleInput("e.g. user-lifecycle", "")
-		wf.nameInput.Width = max(m.layout.Width-10, 20)
-		return m, wf.nameInput.Focus()
+		return m.startWorkflowNaming()
 	case "d":
 		if _, ok := wf.selectedSummary(); ok {
 			wf.listMode = wfModeConfirmDelete
@@ -267,6 +276,14 @@ func (m Model) handleWorkflowListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m Model) startWorkflowNaming() (tea.Model, tea.Cmd) {
+	wf := &m.workflows
+	wf.listMode = wfModeNaming
+	wf.nameInput = newSingleInput("e.g. user-lifecycle", "")
+	wf.nameInput.Width = max(m.layout.Width-10, 20)
+	return m, wf.nameInput.Focus()
 }
 
 func (m Model) openSelectedWorkflow(target wfOpenTarget) (tea.Model, tea.Cmd) {
@@ -286,6 +303,9 @@ func (m Model) handleWorkflowNameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEsc:
 		wf.listMode, wf.err = wfModeBrowse, ""
+		if wf.adding != nil {
+			wf.listMode = wfModePick
+		}
 		return m, nil
 	case tea.KeyEnter:
 		return m.createWorkflowScaffold(strings.TrimSpace(wf.nameInput.Value()))
@@ -304,6 +324,9 @@ func (m Model) createWorkflowScaffold(name string) (tea.Model, tea.Cmd) {
 	if slices.ContainsFunc(m.workflows.summaries, func(s workflow.Summary) bool { return s.Name == name }) {
 		m.workflows.err = fmt.Sprintf("%q already exists", name)
 		return m, nil
+	}
+	if m.workflows.adding != nil {
+		return m.finishAdd(workflow.Workflow{Name: name})
 	}
 	project := shortenHome(storeProject(m.specsDir))
 	opSelector, caseName := m.selectedOpForWorkflow()
@@ -330,11 +353,7 @@ func (m Model) selectedOpForWorkflow() (string, string) {
 	if !ok {
 		return "", ""
 	}
-	op := entry.Operation.OperationID
-	if op == "" {
-		op = strings.ToUpper(entry.Operation.Method) + " " + entry.Operation.Path
-	}
-	return op, m.activeExample(entry)
+	return operationSelector(entry), m.activeExample(entry)
 }
 
 func shortenHome(path string) string {
@@ -384,27 +403,12 @@ func (m Model) openWorkflowInEditor(name, path string) (tea.Model, tea.Cmd) {
 	})
 }
 
-func (m Model) handleWorkflowStepsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	wf := &m.workflows
-	wf.err = ""
-	switch msg.String() {
-	case "esc":
-		wf.level = wfLevelList
-	case "up", "k":
-		wf.stepIdx = max(wf.stepIdx-1, 0)
-	case "down", "j":
-		if len(wf.current.Steps) > 0 {
-			wf.stepIdx = min(wf.stepIdx+1, len(wf.current.Steps)-1)
-		}
-	case "r":
-		return m.startWorkflowRun(wf.current, wfLevelSteps)
-	case "o":
-		return m.openWorkflowInEditor(wf.current.Name, wf.current.Path)
-	}
-	return m, nil
-}
-
 func (m Model) updateWorkflowInput(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.workflows.level == wfLevelSteps && m.workflows.stepMode == wfStepEditing {
+		var cmd tea.Cmd
+		m.workflows.stepInput, cmd = m.workflows.stepInput.Update(msg)
+		return m, cmd
+	}
 	if m.workflows.level == wfLevelList && m.workflows.listMode == wfModeNaming {
 		var cmd tea.Cmd
 		m.workflows.nameInput, cmd = m.workflows.nameInput.Update(msg)
@@ -438,8 +442,14 @@ func (m Model) workflowsScreen() string {
 func (m Model) renderWorkflowList(width, height int) string {
 	wf := m.workflows
 	var b strings.Builder
-	b.WriteString(m.styles.PaneTitleFocus.Render("Workflows") + "\n\n")
+	title := "Workflows"
+	if wf.adding != nil {
+		title = ansi.Truncate("Add "+wf.adding.Operation+" to workflow", width, "…")
+	}
+	b.WriteString(m.styles.PaneTitleFocus.Render(title) + "\n\n")
 	switch wf.listMode {
+	case wfModePick:
+		m.writeWorkflowPickRows(&b, width, max(height-3, 1))
 	case wfModeNaming:
 		b.WriteString("New workflow name\n")
 		b.WriteString(wf.nameInput.View())
@@ -510,6 +520,9 @@ func (m Model) workflowListRow(s workflow.Summary) string {
 
 func (m Model) renderWorkflowSteps(width, height int) string {
 	wf := m.workflows
+	if wf.stepMode == wfStepEditing {
+		return m.renderStepEditor(width)
+	}
 	var b strings.Builder
 	b.WriteString(m.styles.PaneTitleFocus.Render("Workflow: " + wf.current.Name))
 	if wf.current.Description != "" {
@@ -525,9 +538,10 @@ func (m Model) renderWorkflowSteps(width, height int) string {
 		}
 		b.WriteString(line + "\n")
 	}
-	if wf.err != "" {
-		b.WriteString("\n" + m.styles.ErrorBody.Render("! "+ansi.Truncate(wf.err, width-2, "…")))
+	if wf.stepMode == wfStepConfirmDelete && wf.stepIdx < len(wf.current.Steps) {
+		b.WriteString("\n" + m.styles.ErrorTitle.Render("delete step "+wf.current.Steps[wf.stepIdx].Name+"? y/n"))
 	}
+	m.writeStepError(&b, width)
 	return b.String()
 }
 

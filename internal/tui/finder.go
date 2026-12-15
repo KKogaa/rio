@@ -38,13 +38,13 @@ func (k findKind) label() string {
 }
 
 type findItem struct {
-	kind     findKind
-	label    string
-	method   string
-	detail   string
-	haystack string
-	opKey    string
-	caseName string
+	kind         findKind
+	label        string
+	method       string
+	detail       string
+	haystack     string
+	opKey        string
+	caseName     string
 	docPath      string
 	workflowName string
 	action       string
@@ -81,6 +81,7 @@ func finderActions() []finderAction {
 		{"agent windows (A)", "agents"},
 		{"switch environment (E)", "env"},
 		{"workflows (W)", "workflows"},
+		{"add to workflow (w)", "addstep"},
 	}
 }
 
@@ -291,6 +292,8 @@ func (m Model) runFinderAction(action string) (tea.Model, tea.Cmd) {
 		return m.openEnvView()
 	case "workflows":
 		return m.openWorkflowsView()
+	case "addstep":
+		return m.openAddToWorkflow()
 	}
 	return m, nil
 }

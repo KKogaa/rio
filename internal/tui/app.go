@@ -226,6 +226,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.applyLayout(msg.Width, msg.Height)
 		m.contractsView.SetSize(msg.Width, msg.Height)
+		m.sizeStepEditor()
 		return m, nil
 
 	case ReloadSpecsMsg:
@@ -442,6 +443,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Workflows):
 		return m.openWorkflowsView()
+
+	case key.Matches(msg, m.keys.AddToWorkflow):
+		return m.openAddToWorkflow()
 
 	case key.Matches(msg, m.keys.Server):
 		return m.openServerPromptKey()

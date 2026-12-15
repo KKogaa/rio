@@ -80,19 +80,27 @@ func Parse(data []byte, source string) (Workflow, error) {
 	return w, nil
 }
 
-func decode(data []byte) (Workflow, error) {
-	var w Workflow
+// decodeOne strictly decodes a text that holds exactly one YAML document.
+func decodeOne(data []byte, v any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&w); err != nil {
+	if err := dec.Decode(v); err != nil {
 		if errors.Is(err, io.EOF) {
-			return Workflow{}, errors.New("empty file")
+			return errors.New("empty file")
 		}
-		return Workflow{}, err
+		return err
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return Workflow{}, errors.New("a file holds exactly one workflow")
+		return errors.New("only one YAML document is allowed")
+	}
+	return nil
+}
+
+func decode(data []byte) (Workflow, error) {
+	var w Workflow
+	if err := decodeOne(data, &w); err != nil {
+		return Workflow{}, err
 	}
 	var keys struct {
 		Steps []map[string]yaml.Node `yaml:"steps"`
