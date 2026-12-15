@@ -172,6 +172,8 @@ func (m Model) handleWorkflowLoaded(msg workflowLoadedMsg) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 	if msg.Err != nil {
+		// Leave the steps of a file that no longer loads: saving them would overwrite it.
+		m.workflows.level = wfLevelList
 		m.workflows.err = msg.Err.Error()
 		return m, nil
 	}

@@ -3,6 +3,7 @@ package tui_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -174,5 +175,31 @@ func TestAddOperationNamesDocumentWhenAmbiguous(t *testing.T) {
 
 	if got := loadWorkflow(t, "smoke").Steps[0].Document; got != "a.yaml" {
 		t.Fatalf("document = %q, want a.yaml", got)
+	}
+}
+
+func TestBrokenExternalEditIsNotOverwritten(t *testing.T) {
+	specsDir := t.TempDir()
+	writeTestFile(t, specsDir, "pets.yaml", petstoreYAML("https://api.example.com"))
+	const broken = "name: flow\nsteps: [\n"
+	deps := tui.ExternalEditorDeps{
+		Getenv: func(string) string { return "fake-editor" },
+		ExecProcess: func(cmd *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+			return func() tea.Msg {
+				return cb(os.WriteFile(cmd.Args[len(cmd.Args)-1], []byte(broken), 0o600))
+			}
+		},
+	}
+	m := newWorkflowTestModel(t, specsDir, tui.WithExternalEditorDeps(deps))
+	path := writeWorkflowFile(t, workflow.Scaffold("flow", specsDir, "createPet", ""))
+	m = pressWorkflowKey(pressWorkflowRune(m, 'W'), tea.KeyMsg{Type: tea.KeyEnter})
+
+	m = pressWorkflowRune(m, 'o')
+	wantInView(t, m, "Workflows", "invalid")
+	pressWorkflowRune(pressWorkflowRune(m, 'd'), 'n')
+
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != broken {
+		t.Fatalf("hand edit was overwritten: %v\n%s", err, data)
 	}
 }

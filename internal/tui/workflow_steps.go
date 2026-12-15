@@ -21,8 +21,6 @@ const (
 	wfStepConfirmDelete
 )
 
-const maxStepErrorLines = 4
-
 func (m Model) handleWorkflowStepsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.workflows.stepMode {
 	case wfStepEditing:
@@ -141,7 +139,12 @@ func (m *Model) sizeStepEditor() {
 		return
 	}
 	m.workflows.stepInput.SetWidth(max(m.layout.Width-6, 20))
-	m.workflows.stepInput.SetHeight(max(m.layout.Height-m.layout.HeaderHeight-7-maxStepErrorLines, 3))
+	m.workflows.stepInput.SetHeight(max(m.layout.Height-m.layout.HeaderHeight-7-m.stepErrorRows(), 3))
+}
+
+// stepErrorRows is how many wrapped error lines fit under the step text box.
+func (m Model) stepErrorRows() int {
+	return max(m.layout.Height/6, 2)
 }
 
 func (m Model) handleStepEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -242,8 +245,11 @@ func uniqueStepName(steps []workflow.Step, base string) string {
 		taken[s.Name] = true
 	}
 	name := base
-	for n := 2; taken[name]; n++ {
-		name = fmt.Sprintf("%s-%d", base, n)
+	for i := range len(steps) {
+		if !taken[name] {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, i+2)
 	}
 	return name
 }
@@ -326,7 +332,7 @@ func (m Model) writeStepError(b *strings.Builder, width int) {
 		return
 	}
 	lines := strings.Split(ansi.Wrap("! "+m.workflows.err, width, ""), "\n")
-	for _, line := range lines[:min(len(lines), maxStepErrorLines)] {
+	for _, line := range lines[:min(len(lines), m.stepErrorRows())] {
 		b.WriteString("\n" + m.styles.ErrorBody.Render(line))
 	}
 }
