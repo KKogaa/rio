@@ -9,15 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/agent"
 	"github.com/KKogaa/rio/internal/cli"
+	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/contracts"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
 type Options struct {
-	Registry *contracts.Registry
-	WorkDir  string
+	Registry    *contracts.Registry
+	WorkDir     string
+	AgentRunner agent.Runner
+	LoadConfig  func(path string) (config.Config, error)
+	LookPath    agent.LookPathFunc
+	ExecFunc    agent.ExecFunc
 }
 
 var DetectCmd = NewCommand(Options{})
@@ -28,6 +34,7 @@ func NewCommand(opts Options) *cobra.Command {
 		dirFlag     string
 		fileFlag    string
 		urlFlag     string
+		agentFlag   string
 		headerFlags []string
 		jsonOutput  bool
 	)
@@ -38,22 +45,24 @@ func NewCommand(opts Options) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			registry := opts.Registry
-			if registry == nil {
-				registry = contracts.NewDefaultRegistry()
-			}
-
 			effectiveSource, target, headers, err := resolveDetectInput(
 				source,
 				cmd.Flags().Changed("source"),
 				fileFlag,
 				dirFlag,
 				urlFlag,
+				agentFlag,
 				headerFlags,
 				opts.WorkDir,
 			)
 			if err != nil {
 				return classifyInputError(jsonOutput, err)
+			}
+
+			registry := opts.Registry
+			if registry == nil {
+				registry = contracts.NewDefaultRegistry()
+				registry.Register(contracts.SourceCode, buildSourceAgentDetector(opts, strings.TrimSpace(agentFlag)))
 			}
 
 			ctx := cmd.Context()
@@ -70,10 +79,11 @@ func NewCommand(opts Options) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&source, "source", contracts.SourceFiles, "Contract source to scan (files, live)")
+	cmd.Flags().StringVar(&source, "source", contracts.SourceAuto, "Contract source to scan (auto, files, live, code)")
 	cmd.Flags().StringVar(&dirFlag, "dir", "", "Directory to scan for API contract files")
 	cmd.Flags().StringVar(&fileFlag, "file", "", "Explicit OpenAPI/Swagger file to parse")
 	cmd.Flags().StringVar(&urlFlag, "url", "", "Base URL or direct OpenAPI/Swagger document URL to probe")
+	cmd.Flags().StringVar(&agentFlag, "agent", "", "AI agent harness to use for source-code route detection")
 	cmd.Flags().StringArrayVar(&headerFlags, "header", nil, "Custom HTTP header for live URL probing (Key: Value)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output detected endpoints as JSON")
 
@@ -109,14 +119,17 @@ var errInvalidDetectArg = errors.New("invalid detect argument")
 func resolveDetectInput(
 	source string,
 	sourceExplicit bool,
-	fileFlag, dirFlag, urlFlag string,
+	fileFlag, dirFlag, urlFlag, agentFlag string,
 	headerFlags []string,
 	workDir string,
 ) (string, string, map[string]string, error) {
 	trimmedURL := strings.TrimSpace(urlFlag)
+	trimmedAgent := strings.TrimSpace(agentFlag)
 	effectiveSource := source
 	if trimmedURL != "" && !sourceExplicit {
 		effectiveSource = contracts.SourceLive
+	} else if fileFlag != "" && !sourceExplicit {
+		effectiveSource = contracts.SourceFiles
 	}
 	normSource := strings.ToLower(strings.TrimSpace(effectiveSource))
 
@@ -127,6 +140,14 @@ func resolveDetectInput(
 		if fileFlag != "" || dirFlag != "" {
 			return "", "", nil, fmt.Errorf("%w: --url cannot be combined with --file or --dir", errInvalidDetectArg)
 		}
+	}
+
+	if fileFlag != "" && normSource == contracts.SourceCode {
+		return "", "", nil, fmt.Errorf("%w: --file cannot be used with --source code", errInvalidDetectArg)
+	}
+
+	if trimmedAgent != "" && normSource != contracts.SourceCode && normSource != contracts.SourceAuto {
+		return "", "", nil, fmt.Errorf("%w: --agent is only supported with --source code or auto", errInvalidDetectArg)
 	}
 
 	if normSource == contracts.SourceLive {
@@ -149,6 +170,42 @@ func resolveDetectInput(
 		return "", "", nil, err
 	}
 	return effectiveSource, target, nil, nil
+}
+
+func buildSourceAgentDetector(opts Options, agentName string) *contracts.SourceAgentDetector {
+	if opts.AgentRunner != nil && agentName == "" {
+		return contracts.NewSourceAgentDetector(opts.AgentRunner)
+	}
+	loadCfg := opts.LoadConfig
+	if loadCfg == nil {
+		loadCfg = defaultLoadConfig
+	}
+	return contracts.NewSourceAgentDetectorWithFactory(func(_ context.Context, targetDir string) (agent.Runner, error) {
+		cfg, err := loadCfg("")
+		if err != nil {
+			return nil, err
+		}
+		harness, err := agent.ResolveHarness(cfg, agentName)
+		if err != nil {
+			return nil, err
+		}
+		return agent.NewExecRunner(harness, agent.RunnerOptions{
+			WorkDir:  targetDir,
+			LookPath: opts.LookPath,
+			ExecFunc: opts.ExecFunc,
+		}), nil
+	})
+}
+
+func defaultLoadConfig(path string) (config.Config, error) {
+	if path != "" {
+		return config.Load(path)
+	}
+	defaultPath, err := config.DefaultPath()
+	if err != nil {
+		return config.DefaultConfig(), nil
+	}
+	return config.Load(defaultPath)
 }
 
 func parseHeaderFlags(rawHeaders []string) (map[string]string, error) {
@@ -192,11 +249,18 @@ func classifyInputError(jsonOutput bool, err error) *cli.CommandError {
 
 func classifyDetectError(jsonOutput bool, err error) *cli.CommandError {
 	var parseErr *contracts.ParseError
-	if errors.As(err, &parseErr) {
+	if errors.As(err, &parseErr) || errors.Is(err, contracts.ErrInvalidAgentOutput) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidSpec, err.Error(), err)
 	}
 	if errors.Is(err, contracts.ErrUnknownSource) || errors.Is(err, contracts.ErrInvalidLiveURL) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, err.Error(), err)
+	}
+	var agentErr *agent.AgentError
+	if errors.As(err, &agentErr) {
+		if agentErr.Kind == agent.ErrKindUnknownHarness || agentErr.Kind == agent.ErrKindInvalidConfig {
+			return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, err.Error(), err)
+		}
+		return cli.NewCommandError(jsonOutput, string(agentErr.Kind), err.Error(), err)
 	}
 	return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
 }

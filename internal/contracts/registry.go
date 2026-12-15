@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const SourceFiles = "files"
+const (
+	SourceAuto  = "auto"
+	SourceFiles = "files"
+)
 
 var ErrUnknownSource = errors.New("unknown contract source")
 
@@ -26,6 +29,7 @@ func NewDefaultRegistry() *Registry {
 	r := NewRegistry()
 	r.Register(SourceFiles, NewFileDetector())
 	r.Register(SourceLive, NewLiveDetector())
+	r.Register(SourceCode, NewSourceAgentDetector(nil))
 	return r
 }
 
@@ -62,7 +66,7 @@ func (r *Registry) Sources() []string {
 
 func (r *Registry) Detect(ctx context.Context, source, target string) (DetectResult, error) {
 	name := normalizeSourceName(source)
-	if name == "" || name == "auto" {
+	if name == "" || name == SourceAuto {
 		return r.detectAll(ctx, target)
 	}
 	detector, ok := r.Get(name)
@@ -89,6 +93,9 @@ func (r *Registry) detectAll(ctx context.Context, target string) (DetectResult, 
 		if name == SourceFiles && httpTarget {
 			continue
 		}
+		if name == SourceCode {
+			continue
+		}
 		res, err := runDetector(ctx, r.detectors[name], target)
 		if err != nil {
 			return DetectResult{}, err
@@ -96,6 +103,30 @@ func (r *Registry) detectAll(ctx context.Context, target string) (DetectResult, 
 		combined.Endpoints = append(combined.Endpoints, res.Endpoints...)
 		combined.Warnings = append(combined.Warnings, res.Warnings...)
 	}
+
+	if !httpTarget && len(combined.Endpoints) == 0 {
+		return r.detectCodeFallback(ctx, target, combined)
+	}
+	return combined, nil
+}
+
+func (r *Registry) detectCodeFallback(ctx context.Context, target string, combined DetectResult) (DetectResult, error) {
+	codeDetector, ok := r.Get(SourceCode)
+	if !ok {
+		return combined, nil
+	}
+	res, err := runDetector(ctx, codeDetector, target)
+	if err != nil {
+		if isAgentUnavailableError(err) {
+			combined.Warnings = append(combined.Warnings, Warning{
+				Message: fmt.Sprintf("no OpenAPI/Swagger files found and no agent harness is available (%v); configure an agent harness or run `rio detect --source code`", err),
+			})
+			return combined, nil
+		}
+		return DetectResult{}, err
+	}
+	combined.Endpoints = append(combined.Endpoints, res.Endpoints...)
+	combined.Warnings = append(combined.Warnings, res.Warnings...)
 	return combined, nil
 }
 
