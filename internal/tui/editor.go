@@ -76,11 +76,15 @@ type Editor struct {
 	opURLInput    textinput.Model
 }
 
-func NewCaseEditor(entry OperationEntry, activeExample string, specsDir string) *Editor {
-	req, resolveErr := entry.Operation.Resolve(openapi.ResolveOptions{Example: activeExample})
+func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir string) *Editor {
+	activeExample := opts.Example
+	req, resolveErr := entry.Operation.Resolve(opts)
 
 	caseName := newSingleInput("e.g. happy-path", activeExample)
-	serverVal := initialServerValue(entry.Operation.Servers)
+	serverVal := opts.Server
+	if serverVal == "" {
+		serverVal = initialServerValue(entry.Operation.Servers)
+	}
 	server := newSingleInput("https://api.example.com", serverVal)
 
 	params := buildParamFields(entry.Operation, activeExample)
