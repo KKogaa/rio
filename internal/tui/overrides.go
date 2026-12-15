@@ -8,18 +8,11 @@ import (
 	"strings"
 
 	"github.com/KKogaa/rio/internal/openapi"
+	"github.com/KKogaa/rio/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-type requestOverride struct {
-	Server  string
-	Params  map[string]string
-	Headers map[string]string
-	Body    any
-	HasBody bool
-}
-
-func (o requestOverride) applyTo(opts openapi.ResolveOptions) openapi.ResolveOptions {
+func applyOverride(o store.Override, opts openapi.ResolveOptions) openapi.ResolveOptions {
 	if o.Server != "" {
 		opts.Server = o.Server
 	}
@@ -30,7 +23,7 @@ func (o requestOverride) applyTo(opts openapi.ResolveOptions) openapi.ResolveOpt
 	return opts
 }
 
-func (m Model) overrideFor(entry OperationEntry, example string) (requestOverride, bool) {
+func (m Model) overrideFor(entry OperationEntry, example string) (store.Override, bool) {
 	o, ok := m.overrides[resultKey(entry, example)]
 	return o, ok
 }
@@ -90,22 +83,24 @@ func (m Model) handleRequestEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool)
 
 func (m Model) applyEditorOverride() (tea.Model, tea.Cmd) {
 	ed := m.editor
+	opKey, caseName, _ := strings.Cut(ed.overrideKey, "\x00")
+	var persist tea.Cmd
 	if ed.resetRequested {
 		delete(m.overrides, ed.overrideKey)
+		persist = m.deleteOverrideCmd(opKey, caseName)
 	} else {
 		o, err := ed.buildOverride()
 		if err != nil {
 			ed.SetError(err.Error())
 			return m, nil
 		}
-		if m.overrides == nil {
-			m.overrides = map[string]requestOverride{}
-		}
+		o.OpKey, o.Case = opKey, caseName
 		m.overrides[ed.overrideKey] = o
+		persist = m.saveOverrideCmd(o)
 	}
 	m.editor = nil
 	m.syncSelectedContent(false)
-	return m, nil
+	return m, persist
 }
 
 func (e *Editor) setSpecBaseline(opts openapi.ResolveOptions) {
@@ -135,32 +130,32 @@ func (e *Editor) resetFromSpec() {
 	e.applyFocus()
 }
 
-func (e *Editor) buildOverride() (requestOverride, error) {
+func (e *Editor) buildOverride() (store.Override, error) {
 	server := strings.TrimSpace(e.serverInput.Value())
 	switch {
 	case server == e.specServer:
 		server = ""
 	case server != "" && !isValidHTTPURL(server):
-		return requestOverride{}, fmt.Errorf("server URL %q must be an http:// or https:// URL", server)
+		return store.Override{}, fmt.Errorf("server URL %q must be an http:// or https:// URL", server)
 	}
 
 	params, err := e.collectParams()
 	if err != nil {
-		return requestOverride{}, err
+		return store.Override{}, err
 	}
 	headers, err := parseHeaderLines(e.headersInput.Value())
 	if err != nil {
-		return requestOverride{}, err
+		return store.Override{}, err
 	}
 	body, err := parseBodyValue(e.bodyInput.Value(), headers)
 	if err != nil {
-		return requestOverride{}, err
+		return store.Override{}, err
 	}
 	contentType := findHeaderCaseInsensitive(headers, "Content-Type")
 	if body != nil && (contentType == "" || isJSONContentType(contentType)) {
 		body = json.RawMessage(strings.TrimSpace(e.bodyInput.Value()))
 	}
-	return requestOverride{
+	return store.Override{
 		Server:  server,
 		Params:  maps.Clone(params),
 		Headers: headers,

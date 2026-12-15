@@ -10,7 +10,7 @@ import (
 )
 
 type serverPrompt struct {
-	docPath   string
+	docLabel  string
 	input     textinput.Model
 	err       string
 	sendAfter bool
@@ -24,7 +24,7 @@ func newServerPrompt(entry OperationEntry, current string, sendAfter bool) *serv
 	in := newSingleInput("http://localhost:8080", value)
 	in.Focus()
 	in.CursorEnd()
-	return &serverPrompt{docPath: entry.DocPath, input: in, sendAfter: sendAfter}
+	return &serverPrompt{docLabel: entry.DocLabel, input: in, sendAfter: sendAfter}
 }
 
 func firstRelativeServer(op openapi.Operation) string {
@@ -55,7 +55,7 @@ func joinServerPath(base, rel string) string {
 }
 
 func (m Model) sessionServerFor(entry OperationEntry) string {
-	base := m.sessionServers[entry.DocPath]
+	base := m.sessionServers[entry.DocLabel]
 	if base == "" || hasAbsoluteServer(entry.Operation) {
 		return base
 	}
@@ -65,13 +65,13 @@ func (m Model) sessionServerFor(entry OperationEntry) string {
 func (m Model) resolveOptions(entry OperationEntry, example string) openapi.ResolveOptions {
 	opts := m.specResolveOptions(entry, example)
 	if o, ok := m.overrideFor(entry, example); ok {
-		return o.applyTo(opts)
+		return applyOverride(o, opts)
 	}
 	return opts
 }
 
 func (m Model) openServerPrompt(entry OperationEntry, sendAfter bool) (tea.Model, tea.Cmd) {
-	m.serverPrompt = newServerPrompt(entry, m.sessionServers[entry.DocPath], sendAfter)
+	m.serverPrompt = newServerPrompt(entry, m.sessionServers[entry.DocLabel], sendAfter)
 	return m, textinput.Blink
 }
 
@@ -98,16 +98,16 @@ func (m Model) handleServerPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			p.err = "server URL must start with http:// or https:// and include a host"
 			return m, nil
 		}
-		if m.sessionServers == nil {
-			m.sessionServers = map[string]string{}
-		}
-		m.sessionServers[p.docPath] = strings.TrimRight(value, "/")
+		server := strings.TrimRight(value, "/")
+		m.sessionServers[p.docLabel] = server
 		m.serverPrompt = nil
 		m.syncSelectedContent(false)
+		persist := m.saveServerCmd(p.docLabel, server)
 		if p.sendAfter {
-			return m.triggerSend()
+			next, send := m.triggerSend()
+			return next, tea.Batch(persist, send)
 		}
-		return m, nil
+		return m, persist
 	}
 	var cmd tea.Cmd
 	p.input, cmd = p.input.Update(msg)
@@ -120,7 +120,7 @@ func (m Model) serverPromptView() string {
 	var b strings.Builder
 	b.WriteString(m.styles.PaneTitleFocus.Render("Server URL"))
 	b.WriteString("\n\n")
-	b.WriteString(m.styles.Muted.Render("Used for this document until rio exits. Never written to the OpenAPI file."))
+	b.WriteString(m.styles.Muted.Render("Saved for this document in rio's local store. Never written to the OpenAPI file."))
 	b.WriteString("\n\n")
 	b.WriteString(p.input.View())
 	b.WriteString("\n")
