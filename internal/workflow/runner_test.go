@@ -558,6 +558,23 @@ steps:
 	}
 }
 
+func TestRunScrubsNumericSecretsInEveryForm(t *testing.T) {
+	f := newFixture(t)
+	f.usersAPI.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":12345678.50}`)
+	})
+	w := f.parse(t, `
+name: numeric
+steps:
+  - {name: create, project: USERS, operation: createUser, extract: {token: $.id}}
+`)
+
+	result := f.runner().Run(context.Background(), w, workflow.RunOptions{})
+
+	assertNoSecrets(t, result, "12345678.5")
+}
+
 func TestRunHostCheck(t *testing.T) {
 	refuse := errors.New("host refused")
 	cases := []struct {

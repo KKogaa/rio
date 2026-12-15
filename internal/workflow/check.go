@@ -188,14 +188,22 @@ func normalizeArray(in []any) []any {
 
 // responseSecrets are the secret values the step declares that resp holds.
 func responseSecrets(sources map[string]Extract, resp core.Response) []env.Var {
-	body := decodeKeepingLargeNumbers(resp)
+	// The response shows a number both as received (raw_body) and as parsed (body).
+	bodies := []any{decodeKeepingLargeNumbers(resp), resp.Body}
 	var out []env.Var
 	for name, source := range sources {
-		if !source.Secret && !env.LooksSecret(name) {
-			continue
+		if source.Secret || env.LooksSecret(name) {
+			out = append(out, source.secretForms(name, resp, bodies)...)
 		}
-		if value, err := source.value(resp, body); err == nil {
-			out = append(out, source.secretVars(name, value)...)
+	}
+	return out
+}
+
+func (e Extract) secretForms(name string, resp core.Response, bodies []any) []env.Var {
+	var out []env.Var
+	for _, body := range bodies {
+		if value, err := e.value(resp, body); err == nil {
+			out = append(out, e.secretVars(name, value)...)
 		}
 	}
 	return out
