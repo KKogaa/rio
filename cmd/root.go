@@ -15,6 +15,7 @@ import (
 	mcpcmd "github.com/KKogaa/rio/cmd/mcp"
 	"github.com/KKogaa/rio/cmd/send"
 	skillscmd "github.com/KKogaa/rio/cmd/skills"
+	workflowcmd "github.com/KKogaa/rio/cmd/workflow"
 	internalskills "github.com/KKogaa/rio/internal/skills"
 	"github.com/KKogaa/rio/internal/tui"
 	"github.com/mattn/go-isatty"
@@ -52,6 +53,7 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root.AddCommand(agentscmd.NewAgentsCmd())
 	root.AddCommand(convert.ConvertCmd)
 	root.AddCommand(mcpcmd.NewCommand(mcpcmd.Options{}))
+	root.AddCommand(workflowcmd.NewCommand(workflowcmd.Options{}))
 
 	return root
 }
