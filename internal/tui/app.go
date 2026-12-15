@@ -64,6 +64,7 @@ type Model struct {
 	timeout          time.Duration
 	activeView       viewMode
 	contractsView    contractsView
+	workflows        workflowState
 	specList         SpecList
 	requestPane      DetailPane
 	responsePane     DetailPane
@@ -141,6 +142,7 @@ func NewModelWith(opts ...Option) Model {
 		handoffFiles:     &handoffTracker{},
 		overrides:        map[string]store.Override{},
 		externalEditor:   defaultExternalEditorDeps(),
+		workflows:        newWorkflowState(),
 	}
 
 	for _, opt := range opts {
@@ -165,7 +167,7 @@ func NewModelWith(opts ...Option) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.ReloadSpecsCmd(""), m.loadStoreCmd())
+	return tea.Batch(m.ReloadSpecsCmd(""), m.loadStoreCmd(), m.loadWorkflowsCmd(""))
 }
 
 func (m Model) ReloadSpecsCmd(selectSpecName string) tea.Cmd {
@@ -295,8 +297,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ContractsDetectedMsg, DetectCancelledMsg, GenerateCompletedMsg, GenerateCancelledMsg, GenerateProgressMsg:
 		return m.handleContractsMsg(msg)
 
+	case workflowsLoadedMsg, workflowLoadedMsg, workflowSavedMsg, workflowDeletedMsg, workflowEditedMsg, workflowStepMsg, workflowDoneMsg:
+		return m.handleWorkflowMsg(msg)
+
 	case spinner.TickMsg:
-		if !m.inFlight && !m.contractsView.Busy() {
+		if !m.inFlight && !m.contractsView.Busy() && !m.workflows.busy() {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -325,6 +330,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.activeView == viewContracts {
 			return m.handleContractsKey(msg)
 		}
+		if m.activeView == viewWorkflows {
+			return m.handleWorkflowKey(msg)
+		}
 		return m.handleKey(msg)
 	}
 
@@ -348,6 +356,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.editor.Update(msg, m.submitEditor)
 	}
 
+	if m.activeView == viewWorkflows {
+		return m.updateWorkflowInput(msg)
+	}
+
 	return m, nil
 }
 
@@ -358,6 +370,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		m.cancelActiveRun()
+		m.cancelWorkflowRun()
 		m.contractsView.Cancel()
 		return m, m.quit()
 
@@ -426,6 +439,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Env):
 		return m.openEnvView()
+
+	case key.Matches(msg, m.keys.Workflows):
+		return m.openWorkflowsView()
 
 	case key.Matches(msg, m.keys.Server):
 		return m.openServerPromptKey()
@@ -695,6 +711,9 @@ func (m Model) View() string {
 	}
 	if m.activeView == viewContracts {
 		return m.contractsView.View(m.layout, m.specsDir, m.spinner.View(), m.styles)
+	}
+	if m.activeView == viewWorkflows {
+		return m.workflowsScreen()
 	}
 
 	if m.agentList != nil {

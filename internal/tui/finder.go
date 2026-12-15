@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/workflow"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -17,6 +18,7 @@ const (
 	findDoc findKind = iota
 	findOp
 	findCase
+	findWorkflow
 	findAction
 )
 
@@ -28,6 +30,8 @@ func (k findKind) label() string {
 		return "op"
 	case findCase:
 		return "case"
+	case findWorkflow:
+		return "flow"
 	default:
 		return "act"
 	}
@@ -41,9 +45,10 @@ type findItem struct {
 	haystack string
 	opKey    string
 	caseName string
-	docPath  string
-	action   string
-	pathLen  int
+	docPath      string
+	workflowName string
+	action       string
+	pathLen      int
 }
 
 type findMatch struct {
@@ -75,10 +80,11 @@ func finderActions() []finderAction {
 		{"open agent (a)", "agent"},
 		{"agent windows (A)", "agents"},
 		{"switch environment (E)", "env"},
+		{"workflows (W)", "workflows"},
 	}
 }
 
-func buildFindItems(docs []DocumentGroup) []findItem {
+func buildFindItems(docs []DocumentGroup, workflows []workflow.Summary) []findItem {
 	var items []findItem
 	for _, doc := range docs {
 		if len(doc.Operations) == 0 {
@@ -87,10 +93,33 @@ func buildFindItems(docs []DocumentGroup) []findItem {
 		items = append(items, docItem(doc))
 		items = append(items, operationItems(doc)...)
 	}
+	for _, w := range workflows {
+		items = append(items, workflowFindItem(w))
+	}
 	for _, a := range finderActions() {
 		items = append(items, findItem{kind: findAction, label: a.label, haystack: a.label, action: a.action})
 	}
 	return items
+}
+
+func workflowFindItem(w workflow.Summary) findItem {
+	detail := w.Description
+	if detail == "" && w.Error == "" {
+		detail = fmt.Sprintf("%d steps", w.Steps)
+		if w.Steps == 1 {
+			detail = "1 step"
+		}
+	}
+	if w.Error != "" {
+		detail = "invalid"
+	}
+	return findItem{
+		kind:         findWorkflow,
+		label:        w.Name,
+		detail:       detail,
+		haystack:     strings.Join([]string{"workflow", "flow", w.Name, w.Description}, " "),
+		workflowName: w.Name,
+	}
 }
 
 func docItem(doc DocumentGroup) findItem {
@@ -131,13 +160,13 @@ func caseItems(entry OperationEntry, method string) []findItem {
 	return items
 }
 
-func newFinder(docs []DocumentGroup) *finder {
+func newFinder(docs []DocumentGroup, workflows []workflow.Summary) *finder {
 	in := textinput.New()
 	in.Prompt = "/ "
-	in.Placeholder = "find documents, operations, cases, actions"
+	in.Placeholder = "find operations, cases, workflows, actions"
 	in.CharLimit = 200
 	in.Focus()
-	f := &finder{input: in, items: buildFindItems(docs)}
+	f := &finder{input: in, items: buildFindItems(docs, workflows)}
 	f.refilter()
 	return f
 }
@@ -180,7 +209,7 @@ func (m Model) FinderOpen() bool {
 }
 
 func (m Model) openFinder() (tea.Model, tea.Cmd) {
-	m.finder = newFinder(m.documents)
+	m.finder = newFinder(m.documents, m.workflows.summaries)
 	return m, textinput.Blink
 }
 
@@ -226,6 +255,9 @@ func (m Model) jumpTo(item findItem) (tea.Model, tea.Cmd) {
 	if item.kind == findAction {
 		return m.runFinderAction(item.action)
 	}
+	if item.kind == findWorkflow {
+		return m.openWorkflowByName(item.workflowName)
+	}
 	if !m.specList.SelectByKey(item.opKey) {
 		return m, nil
 	}
@@ -257,6 +289,8 @@ func (m Model) runFinderAction(action string) (tea.Model, tea.Cmd) {
 		return m.openAgentList()
 	case "env":
 		return m.openEnvView()
+	case "workflows":
+		return m.openWorkflowsView()
 	}
 	return m, nil
 }
@@ -309,7 +343,7 @@ func (m Model) finderRow(match findMatch, selected bool, width int) string {
 		prefix += fmt.Sprintf("%-6s ", it.method)
 	}
 	label := it.label
-	if it.kind != findAction && it.kind != findDoc {
+	if it.kind != findAction && it.kind != findDoc && it.kind != findWorkflow {
 		label = highlightLabel(it, match.positions, m.styles)
 	}
 	detail := ""
