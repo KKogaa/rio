@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/KKogaa/rio/internal/contracts"
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -398,7 +399,7 @@ func (e *Editor) validateAndBuildNewOp() (string, openapi.OperationSpec, error) 
 		return "", openapi.OperationSpec{}, errors.New("URL is required")
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || !isValidHTTPURL(rawURL) {
+	if err != nil || !env.IsValidHTTPURL(rawURL) {
 		return "", openapi.OperationSpec{}, fmt.Errorf("URL %q must be an http:// or https:// URL", rawURL)
 	}
 
@@ -697,7 +698,7 @@ func newMultiInput(placeholder, value string, height int) textarea.Model {
 
 func initialServerValue(servers []string) string {
 	for _, srv := range servers {
-		if isValidHTTPURL(srv) {
+		if env.IsValidHTTPURL(srv) {
 			return srv
 		}
 	}
@@ -821,14 +822,6 @@ func targetDisplayLabel(entry OperationEntry, specsDir string) string {
 	}
 	companion := openapi.CompanionPath(entry.DocPath)
 	return relativeDocLabel(specsDir, companion) + " (companion)"
-}
-
-func isValidHTTPURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func parseHeaderLines(raw string) (map[string]string, error) {

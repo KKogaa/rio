@@ -2,13 +2,9 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"net/url"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/KKogaa/rio/internal/core"
@@ -25,16 +21,7 @@ const (
 	varsHandoff                // secrets left as placeholders
 )
 
-const (
-	maskedValue = "****"
-	// standInServer lets a request resolve while its server is still a template.
-	standInServer = "http://rio.invalid"
-)
-
-var (
-	// readablePlaceholders undoes URL encoding for placeholders and masks in previews.
-	readablePlaceholders = strings.NewReplacer("%7B%7B", "{{", "%7D%7D", "}}", url.QueryEscape(maskedValue), maskedValue)
-)
+const maskedValue = "****"
 
 type unknownVarsError struct {
 	names []string
@@ -68,28 +55,11 @@ func (m Model) varMap(view varView) map[string]string {
 // resolveRequest is the one path from an operation to the request that is sent,
 // previewed or handed off. It also returns the variables it could not expand.
 func (m Model) resolveRequest(entry OperationEntry, example string, view varView) (core.Request, []string, error) {
-	vars := m.varMap(view)
-	opts, unknown := env.ExpandOptions(m.resolveOptions(entry, example), entry.Operation.Servers, vars)
-
-	// A server that is not a URL yet (unknown or masked variable) is put back after resolving.
-	server := ""
-	if opts.Server != "" && !isValidHTTPURL(opts.Server) && (view != varsSend || len(unknown) > 0) {
-		server, opts.Server = opts.Server, standInServer
-	}
-	req, err := entry.Operation.Resolve(opts)
-	if err != nil {
-		return core.Request{}, unknown, err
-	}
-	if server != "" {
-		req.URL = strings.TrimRight(server, "/") + strings.TrimPrefix(req.URL, standInServer)
-	}
-	req, more := env.ExpandRequest(req, vars)
+	var readable *strings.Replacer
 	if view != varsSend {
-		req.URL = readablePlaceholders.Replace(req.URL)
+		readable = env.ReadableReplacer(maskedValue)
 	}
-	unknown = append(unknown, more...)
-	slices.Sort(unknown)
-	return req, slices.Compact(unknown), nil
+	return env.ResolveRequest(entry.Operation, m.resolveOptions(entry, example), m.varMap(view), readable)
 }
 
 // hasTemplatedServer reports whether a missing server URL comes from a variable,
@@ -117,49 +87,9 @@ func (m Model) knownVars() []env.Var {
 	return vars
 }
 
-// secretReplacer rewrites every known secret value, in the forms it takes inside
-// URLs and JSON.
+// secretReplacer rewrites every known secret value.
 func (m Model) secretReplacer(replacement func(key string) string) *strings.Replacer {
-	forms := m.secretForms(replacement)
-	values := slices.Collect(maps.Keys(forms))
-	// Longest first, so a secret containing another one is replaced whole.
-	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
-	return replacerFor(values, forms)
-}
-
-func (m Model) secretForms(replacement func(key string) string) map[string]string {
-	forms := map[string]string{}
-	for _, v := range m.knownVars() {
-		addSecretForms(forms, v, m.cfg.MinScrubbedSecretLen, replacement)
-	}
-	return forms
-}
-
-// replacerFor replaces each value, in order of preference, with its form.
-func replacerFor(values []string, forms map[string]string) *strings.Replacer {
-	pairs := make([]string, 0, 2*len(values))
-	for _, value := range values {
-		pairs = append(pairs, value, forms[value])
-	}
-	return strings.NewReplacer(pairs...)
-}
-
-func addSecretForms(forms map[string]string, v env.Var, minLen int, replacement func(string) string) {
-	// Very short values would rewrite unrelated text.
-	if !v.Masked() || len(v.Value) < minLen {
-		return
-	}
-	escaped, _ := json.Marshal(v.Value)
-	for _, form := range []string{
-		v.Value,
-		strings.Trim(string(escaped), `"`),
-		env.JSONEscape(v.Value),
-		url.QueryEscape(v.Value),
-		url.PathEscape(v.Value),
-		strings.ReplaceAll(v.Value, " ", "%20"),
-	} {
-		forms[form] = replacement(v.Key)
-	}
+	return env.SecretReplacer(m.knownVars(), m.cfg.MinScrubbedSecretLen, replacement)
 }
 
 // scrubResponse removes secrets before the body is truncated, which could

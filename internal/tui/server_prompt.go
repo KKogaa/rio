@@ -20,7 +20,7 @@ type serverPrompt struct {
 func newServerPrompt(entry OperationEntry, current string, sendAfter bool) *serverPrompt {
 	value := current
 	if value == "" {
-		value = firstRelativeServer(entry.Operation)
+		value = env.FirstRelativeServer(entry.Operation)
 	}
 	in := newSingleInput("http://localhost:8080", value)
 	in.Focus()
@@ -28,55 +28,19 @@ func newServerPrompt(entry OperationEntry, current string, sendAfter bool) *serv
 	return &serverPrompt{docLabel: entry.DocLabel, input: in, sendAfter: sendAfter}
 }
 
-func firstRelativeServer(op openapi.Operation) string {
-	for _, srv := range op.Servers {
-		if !isValidHTTPURL(srv) && !isTemplateBase(srv) {
-			return srv
-		}
-	}
-	return ""
-}
-
-func hasAbsoluteServer(op openapi.Operation) bool {
-	for _, srv := range op.Servers {
-		if isValidHTTPURL(srv) || isTemplateBase(srv) {
-			return true
-		}
-	}
-	return false
-}
-
-// isTemplateBase reports a server like {{baseUrl}}/v1, absolute once expanded.
-func isTemplateBase(server string) bool {
-	return strings.HasPrefix(server, "{{") || strings.Contains(server, "://{{")
-}
-
 // isServerValue accepts an http(s) URL or a template that may expand to one.
 func isServerValue(value string) bool {
-	return isValidHTTPURL(value) || env.HasPlaceholder(value)
-}
-
-func joinServerPath(base, rel string) string {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	rel = strings.Trim(strings.TrimSpace(rel), "/")
-	if rel == "" || strings.HasSuffix(base, "/"+rel) {
-		return base
-	}
-	return base + "/" + rel
+	return env.IsValidHTTPURL(value) || env.HasPlaceholder(value)
 }
 
 func (m Model) sessionServerFor(entry OperationEntry) string {
-	base := m.sessionServers[entry.DocLabel]
-	if base == "" || hasAbsoluteServer(entry.Operation) {
-		return base
-	}
-	return joinServerPath(base, firstRelativeServer(entry.Operation))
+	return env.ServerFor(entry.Operation, m.sessionServers[entry.DocLabel])
 }
 
 func (m Model) resolveOptions(entry OperationEntry, example string) openapi.ResolveOptions {
 	opts := m.specResolveOptions(entry, example)
 	if o, ok := m.overrideFor(entry, example); ok {
-		return applyOverride(o, opts)
+		return o.Apply(opts)
 	}
 	return opts
 }

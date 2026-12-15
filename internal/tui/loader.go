@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/KKogaa/rio/internal/openapi"
+	"github.com/KKogaa/rio/internal/store"
 )
 
 const maxOpenAPIFileSize = 10 * 1024 * 1024
@@ -37,7 +38,7 @@ type OperationEntry struct {
 }
 
 func (e OperationEntry) Key() string {
-	return e.DocLabel + "::" + e.Operation.Method + " " + e.Operation.Path
+	return store.OpKey(e.DocLabel, e.Operation.Method, e.Operation.Path)
 }
 
 func (e OperationEntry) Label() string {

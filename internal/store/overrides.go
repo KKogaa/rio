@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/KKogaa/rio/internal/openapi"
 )
 
 // Override is the user's overlay on one operation and case. Body is nil, a
@@ -20,6 +22,24 @@ type Override struct {
 	Body      any
 	HasBody   bool
 	UpdatedAt time.Time
+}
+
+// OpKey identifies an operation in saved overlays. docLabel is the document's
+// slash path relative to the specs directory.
+func OpKey(docLabel, method, path string) string {
+	return docLabel + "::" + method + " " + path
+}
+
+// Apply lays the overlay over the resolve options of its operation and case.
+func (o Override) Apply(opts openapi.ResolveOptions) openapi.ResolveOptions {
+	if o.Server != "" {
+		opts.Server = o.Server
+	}
+	opts.Params = o.Params
+	opts.Headers = o.Headers
+	opts.Body = o.Body
+	opts.HasBody = o.HasBody
+	return opts
 }
 
 type bodyKind string
