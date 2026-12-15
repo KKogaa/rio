@@ -141,8 +141,8 @@ func TestMCPStdoutCarriesOnlyFrames(t *testing.T) {
 	if err := json.Unmarshal(frameByID(t, frames, "2").Result, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 6 {
-		t.Fatalf("tools = %v, want 6", list.Tools)
+	if len(list.Tools) != 8 {
+		t.Fatalf("tools = %v, want 8", list.Tools)
 	}
 	var call struct {
 		IsError bool `json:"isError"`
@@ -188,6 +188,27 @@ func TestMCPAllowHostFlagReachesGuard(t *testing.T) {
 	frames, _, _ = runMCP(t, []string{"--dir", dir, "--config", cfg, "--allow-host", host}, sessionRequests(args), "2", "3")
 	if isError(frames) || hits.Load() != 1 {
 		t.Fatalf("with --allow-host: isError=%v hits=%d", isError(frames), hits.Load())
+	}
+}
+
+func TestMCPListsWorkflowsFromTheConfiguredDir(t *testing.T) {
+	setupHome(t)
+	flows := t.TempDir()
+	workflowYAML := "name: smoke\nsteps:\n  - {name: ping, project: api, operation: ping}\n"
+	if err := os.WriteFile(filepath.Join(flows, "smoke.yaml"), []byte(workflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(fmt.Sprintf(`{"workflows_dir":%q}`, flows)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requests := append(sessionRequests("{}")[:2],
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_workflows","arguments":{}}}`)
+
+	frames, _, _ := runMCP(t, []string{"--dir", t.TempDir(), "--config", cfg}, requests, "2")
+
+	if got := string(frameByID(t, frames, "2").Result); !strings.Contains(got, `"name":"smoke"`) {
+		t.Fatalf("list_workflows = %s", got)
 	}
 }
 

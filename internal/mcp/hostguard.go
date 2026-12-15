@@ -23,10 +23,11 @@ func (e *HostNotAllowedError) Error() string {
 	)
 }
 
-// allowedHosts are the hosts of the document's servers, templated ones filled from vars.
-func allowedHosts(doc *openapi.Document, op openapi.Operation, vars map[string]string) []string {
+// allowedHosts are the hosts of the document's servers and of extra, templated
+// ones filled from vars.
+func allowedHosts(doc *openapi.Document, op openapi.Operation, vars map[string]string, extra ...string) []string {
 	var hosts []string
-	for _, raw := range slices.Concat(doc.Servers, op.Servers) {
+	for _, raw := range slices.Concat(doc.Servers, op.Servers, extra) {
 		expanded, unknown := env.Expand(raw, vars)
 		if len(unknown) > 0 {
 			continue

@@ -120,7 +120,7 @@ args = ["mcp"]
 { "mcp": { "rio": { "type": "local", "command": ["rio", "mcp"] } } }
 ```
 
-Tools: `list_environments` (names, active one and variables, secret values shown as `***`), `list_operations`, `get_operation` (preview, nothing is sent), `send_operation` (operationId or `METHOD /path`, with example, param, header and body overrides), `get_last_response` and `save_case` (writes to a rio-owned document, or to the `<name>.rio.yaml` companion; the contract is never edited). `document` is required in directory mode and must be inside the served directory.
+Tools: `list_environments` (names, active one and variables, secret values shown as `***`), `list_operations`, `get_operation` (preview, nothing is sent), `send_operation` (operationId or `METHOD /path`, with example, param, header and body overrides), `get_last_response` and `save_case` (writes to a rio-owned document, or to the `<name>.rio.yaml` companion; the contract is never edited), plus `list_workflows` and `run_workflow` (runs a saved workflow by name; the host check below applies to every step and redirect, and a saved server override also counts as an allowed host there). `document` is required in directory mode and must be inside the served directory.
 
 `get_operation` and `send_operation` fill `{{var}}` from the environments made in the TUI for the served directory: the active one, or the one named by `environment`. Unknown variables fail the call and nothing is sent. Secret values are shown as `***` in previews, echoed requests, responses and errors (values shorter than `min_scrubbed_secret_len` are not searched for in responses). Request edits and server overrides saved in the TUI apply too; pass `use_saved_edits: false` to ignore them.
 
