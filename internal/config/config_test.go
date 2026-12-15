@@ -129,3 +129,17 @@ func TestLoadInteractiveArgs(t *testing.T) {
 		t.Errorf("c should be nil, got %#v", got)
 	}
 }
+
+func TestLoadWorkflowsDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"workflows_dir": "./flows"}`), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.WorkflowsDir != "./flows" {
+		t.Fatalf("WorkflowsDir = %q", cfg.WorkflowsDir)
+	}
+}
