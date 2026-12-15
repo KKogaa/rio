@@ -13,6 +13,12 @@ type HarnessEntry struct {
 	Command string        `json:"command"`
 	Args    []string      `json:"args,omitempty"`
 	Timeout time.Duration `json:"timeout,omitempty"`
+	MCPArgs []string      `json:"mcp_args,omitempty"`
+}
+
+type MCPConfig struct {
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
+	MaxBodyBytes int      `json:"max_body_bytes,omitempty"`
 }
 
 type Config struct {
@@ -22,6 +28,7 @@ type Config struct {
 	Harnesses         map[string]HarnessEntry `json:"harnesses,omitempty"`
 	SkillTargets      map[string]string       `json:"skill_targets,omitempty"`
 	AutoInstallSkills bool                    `json:"auto_install_skills"`
+	MCP               MCPConfig               `json:"mcp"`
 }
 
 func DefaultConfig() Config {
@@ -32,6 +39,7 @@ func DefaultConfig() Config {
 		Harnesses:         map[string]HarnessEntry{},
 		SkillTargets:      map[string]string{},
 		AutoInstallSkills: true,
+		MCP:               MCPConfig{MaxBodyBytes: 65536},
 	}
 }
 
@@ -69,6 +77,9 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.DefaultHarness == "" {
 		cfg.DefaultHarness = DefaultConfig().DefaultHarness
+	}
+	if cfg.MCP.MaxBodyBytes <= 0 {
+		cfg.MCP.MaxBodyBytes = DefaultConfig().MCP.MaxBodyBytes
 	}
 	if cfg.Harnesses == nil {
 		cfg.Harnesses = map[string]HarnessEntry{}
