@@ -110,18 +110,24 @@ func (s *service) listOperations(ctx context.Context, _ *sdk.CallToolRequest, in
 		if err != nil {
 			return nil, ListOperationsOutput{}, cli.ClassifyLoadError(false, d, err)
 		}
-		for _, op := range doc.Operations() {
-			ops = append(ops, cli.OperationSummary{
-				Document:    relPath,
-				OperationID: op.OperationID,
-				Method:      op.Method,
-				Path:        op.Path,
-				Summary:     op.Summary,
-				Examples:    op.Examples,
-			})
-		}
+		ops = append(ops, summarize(doc, relPath)...)
 	}
 	return nil, ListOperationsOutput{Operations: ops}, nil
+}
+
+func summarize(doc *openapi.Document, relPath string) []cli.OperationSummary {
+	var out []cli.OperationSummary
+	for _, op := range doc.Operations() {
+		out = append(out, cli.OperationSummary{
+			Document:    relPath,
+			OperationID: op.OperationID,
+			Method:      op.Method,
+			Path:        op.Path,
+			Summary:     op.Summary,
+			Examples:    op.Examples,
+		})
+	}
+	return out
 }
 
 func (s *service) getOperation(ctx context.Context, _ *sdk.CallToolRequest, in GetOperationInput) (*sdk.CallToolResult, GetOperationOutput, error) {
