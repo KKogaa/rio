@@ -189,3 +189,35 @@ func TestAutoInstallUnwritableHomeFailsWithError(t *testing.T) {
 		t.Fatalf("expected no marker after failed install, stat err=%v", err)
 	}
 }
+
+func TestAutoInstallLocalModificationContinuesRemainingHarnesses(t *testing.T) {
+	home := t.TempDir()
+	mkdirs(t, home, ".claude/skills/rio", ".agents")
+	customSkill := filepath.Join(home, ".claude", "skills", "rio", "SKILL.md")
+	const customContent = "user edited skill\n"
+	if err := os.WriteFile(customSkill, []byte(customContent), 0o644); err != nil {
+		t.Fatalf("write custom skill: %v", err)
+	}
+	opts := autoInstallOpts(t, home)
+
+	report, err := skills.AutoInstall(context.Background(), opts)
+	if !errors.Is(err, skills.ErrLocalModification) {
+		t.Fatalf("expected ErrLocalModification, got %v", err)
+	}
+	if !slices.Equal(report.Installed, []string{"agents"}) {
+		t.Fatalf("expected agents installed, got %v", report.Installed)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "rio", "SKILL.md")); err != nil {
+		t.Fatalf("expected agents skill installed: %v", err)
+	}
+	got, err := os.ReadFile(customSkill)
+	if err != nil {
+		t.Fatalf("read custom skill: %v", err)
+	}
+	if string(got) != customContent {
+		t.Fatalf("expected custom skill preserved, got %q", string(got))
+	}
+	if _, err := os.Stat(opts.StatePath); err != nil {
+		t.Fatalf("expected state marker written after partial conflict: %v", err)
+	}
+}

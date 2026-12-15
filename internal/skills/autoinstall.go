@@ -62,19 +62,33 @@ func AutoInstall(ctx context.Context, opts AutoInstallOptions) (AutoInstallRepor
 		return AutoInstallReport{}, nil
 	}
 
-	results, installErr := manager.InstallWithReport(ctx, InstallOptions{Targets: targets})
+	results, installErr := installDetectedTargets(ctx, manager, targets)
 	if installErr != nil && !errors.Is(installErr, ErrLocalModification) {
-		return AutoInstallReport{}, fmt.Errorf("install skills: %w", installErr)
+		return AutoInstallReport{}, installErr
 	}
 
 	state := autoInstallState{BundleHash: manager.bundleHash, Targets: targets}
 	if err := writeAutoInstallState(opts.StatePath, state); err != nil {
 		return AutoInstallReport{}, errors.Join(installErr, err)
 	}
-	if installErr != nil {
-		return AutoInstallReport{}, installErr
+	return AutoInstallReport{Installed: changedTargets(results)}, installErr
+}
+
+func installDetectedTargets(ctx context.Context, manager *FileManager, targets []string) ([]OperationResult, error) {
+	var results []OperationResult
+	var conflicts []error
+	for _, target := range targets {
+		res, err := manager.InstallWithReport(ctx, InstallOptions{Targets: []string{target}})
+		if err != nil {
+			if errors.Is(err, ErrLocalModification) {
+				conflicts = append(conflicts, err)
+				continue
+			}
+			return nil, fmt.Errorf("install skills: %w", err)
+		}
+		results = append(results, res...)
 	}
-	return AutoInstallReport{Installed: changedTargets(results)}, nil
+	return results, errors.Join(conflicts...)
 }
 
 func StartupAutoInstall(ctx context.Context, stderr io.Writer, interactive bool) {
