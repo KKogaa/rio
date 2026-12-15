@@ -28,14 +28,49 @@ type fakeHandoff struct {
 	runtimeDir string
 	lookErr    error
 	tmuxErr    error
+	subErr     map[string]error
+	subOut     map[string]string
+	missing    map[string]bool
 	tmuxCalls  [][]string
-	execCmds   []*exec.Cmd
-	runExec    bool
+}
+
+func (f *fakeHandoff) calls(sub string) [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out [][]string
+	for _, c := range f.tmuxCalls {
+		if c[0] == sub {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (f *fakeHandoff) runTmux(_ context.Context, args []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tmuxCalls = append(f.tmuxCalls, args)
+	if err := f.subErr[args[0]]; err != nil {
+		return "", err
+	}
+	if f.tmuxErr != nil {
+		return "", f.tmuxErr
+	}
+	if out, ok := f.subOut[args[0]]; ok {
+		return out, nil
+	}
+	if args[0] == "new-window" || args[0] == "new-session" {
+		return "@7", nil
+	}
+	return "", nil
 }
 
 func (f *fakeHandoff) deps() tui.HandoffDeps {
 	return tui.HandoffDeps{
 		LookPath: func(file string) (string, error) {
+			if f.missing[filepath.Base(file)] {
+				return "", exec.ErrNotFound
+			}
 			if f.lookErr != nil {
 				return "", f.lookErr
 			}
@@ -43,24 +78,7 @@ func (f *fakeHandoff) deps() tui.HandoffDeps {
 		},
 		Getenv:     func(k string) string { return f.env[k] },
 		RuntimeDir: func() string { return f.runtimeDir },
-		RunTmux: func(_ context.Context, args []string) error {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.tmuxCalls = append(f.tmuxCalls, args)
-			return f.tmuxErr
-		},
-		ExecProcess: func(cmd *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
-			f.mu.Lock()
-			f.execCmds = append(f.execCmds, cmd)
-			f.mu.Unlock()
-			return func() tea.Msg {
-				var err error
-				if f.runExec {
-					err = cmd.Run()
-				}
-				return cb(err)
-			}
-		},
+		RunTmux:    f.runTmux,
 	}
 }
 
@@ -94,10 +112,7 @@ type envOpts struct {
 	exe      core.Executor
 	mutate   func(*config.Config)
 	docs     map[string]string
-	runExec  bool
 	realLook bool
-	agentDoc string
-	agentNew string
 }
 
 type handoffEnv struct {
@@ -126,15 +141,10 @@ func newHandoffEnv(t *testing.T, o envOpts) *handoffEnv {
 	}
 	cfg := config.DefaultConfig()
 	cfg.SpecsDir = dir
-	if o.agentDoc != "" {
-		o.mutate = fakeAgentHarness(t, filepath.Join(dir, o.agentDoc), o.agentNew)
-		o.runExec = true
-		o.realLook = true
-	}
 	if o.mutate != nil {
 		o.mutate(&cfg)
 	}
-	fake := &fakeHandoff{env: map[string]string{}, runtimeDir: runtime, runExec: o.runExec}
+	fake := &fakeHandoff{env: map[string]string{}, runtimeDir: runtime}
 	deps := fake.deps()
 	if o.realLook {
 		deps.LookPath = exec.LookPath
@@ -286,15 +296,13 @@ func TestHandoffWritesRedactedOperationContext(t *testing.T) {
 		t.Errorf("secret leaked into context file")
 	}
 
-	if len(e.fake.execCmds) != 1 {
-		t.Fatalf("expected one ExecProcess call, got %d", len(e.fake.execCmds))
+	news := e.fake.calls("new-window")
+	if len(news) != 1 {
+		t.Fatalf("expected one new-window call, got %v", e.fake.tmuxCalls)
 	}
-	cmd := e.fake.execCmds[0]
-	if cmd.Dir != e.dir || cmd.Path != "/fake/bin/claude" {
-		t.Errorf("cmd = %v dir=%q", cmd.Path, cmd.Dir)
-	}
-	if len(cmd.Args) != 2 || !strings.Contains(cmd.Args[1], files[0]) {
-		t.Errorf("prompt should reference context file, args=%v", cmd.Args)
+	args := news[0]
+	if last := args[len(args)-1]; !strings.Contains(last, files[0]) {
+		t.Errorf("prompt should reference context file, args=%v", args)
 	}
 
 	e.key("q")
@@ -391,32 +399,98 @@ func TestHandoffUnresolvedRequestRecordsResolveError(t *testing.T) {
 	}
 }
 
-func TestHandoffInsideTmuxSplitsPaneAndStaysUsable(t *testing.T) {
+func TestHandoffInsideTmuxOpensDetachedWindow(t *testing.T) {
 	e := newHandoffEnv(t, envOpts{})
+	e.key("j")
 	e.fake.env["TMUX"] = "/tmp/tmux-1/default,1,0"
 	e.handoff()
 
-	if len(e.fake.execCmds) != 0 {
-		t.Fatal("ExecProcess must not run inside tmux")
-	}
 	if len(e.fake.tmuxCalls) != 1 {
 		t.Fatalf("tmux calls = %v", e.fake.tmuxCalls)
 	}
 	args := e.fake.tmuxCalls[0]
-	if len(args) < 7 || strings.Join(args[:5], " ") != "split-window -h -c "+e.dir+" --" || args[5] != "/fake/bin/claude" {
+	want := "new-window -d -P -F #{window_id} -n rio-claude-listThings -c " + e.dir + " -- /fake/bin/claude"
+	if len(args) < 11 || strings.Join(args[:11], " ") != want {
 		t.Fatalf("tmux args = %v", args)
 	}
-	if got := e.model.StatusMessage(); got != "Opened claude in tmux pane" {
+	if len(e.fake.calls("split-window")) != 0 {
+		t.Error("must not split rio's pane")
+	}
+	sessions := e.model.AgentSessions()
+	if len(sessions) != 1 || sessions[0].WindowID != "@7" || sessions[0].Target != "GET /things" || sessions[0].TmuxSession != "" {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	if got := e.model.StatusMessage(); got != "Opened claude in tmux window rio-claude-listThings · A agents" {
 		t.Errorf("status = %q", got)
 	}
+	if !strings.Contains(e.model.View(), "Operations") || !strings.Contains(e.model.View(), "agents 1") {
+		t.Error("rio should stay on screen with agent count")
+	}
 	before, _ := e.model.SelectedOperation()
-	e.key("j")
+	e.key("k")
 	after, _ := e.model.SelectedOperation()
 	if before.Key() == after.Key() {
 		t.Error("navigation should work right after handoff")
 	}
 	if e.model.StatusMessage() != "" {
 		t.Errorf("status should clear on navigation, got %q", e.model.StatusMessage())
+	}
+}
+
+func TestHandoffOutsideTmuxStartsDetachedSession(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.key("j")
+	e.fake.subErr = map[string]error{"has-session": errors.New("no session")}
+	e.handoff()
+
+	if len(e.fake.calls("new-session")) != 1 {
+		t.Fatalf("calls = %v", e.fake.tmuxCalls)
+	}
+	got := strings.Join(e.fake.calls("new-session")[0][:10], " ")
+	want := "new-session -d -s rio-agents -P -F #{window_id} -n rio-claude-listThings -c"
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("new-session args = %q", got)
+	}
+	if status := e.model.StatusMessage(); !strings.Contains(status, "tmux attach -t rio-agents") {
+		t.Errorf("status = %q", status)
+	}
+
+	e.fake.subErr = nil
+	e.handoff()
+	news := e.fake.calls("new-window")
+	if len(news) != 1 || news[0][1] != "-t" || news[0][2] != "=rio-agents:" || news[0][3] != "-d" {
+		t.Fatalf("second handoff should add a window to the session: %v", news)
+	}
+	if n := len(e.model.AgentSessions()); n != 2 {
+		t.Errorf("sessions = %d", n)
+	}
+	if s := e.model.AgentSessions()[0]; s.TmuxSession != "rio-agents" {
+		t.Errorf("session = %+v", s)
+	}
+}
+
+func TestHandoffWithoutTmuxShowsError(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.fake.missing = map[string]bool{"tmux": true}
+	e.handoff()
+	if got := e.model.StatusMessage(); got != "Agent handoff needs tmux on PATH" {
+		t.Errorf("status = %q", got)
+	}
+	if len(e.fake.tmuxCalls) != 0 || len(e.contextFiles()) != 0 || len(e.model.AgentSessions()) != 0 {
+		t.Error("nothing should be run or written")
+	}
+}
+
+func TestHandoffBadTmuxOutputIsAnError(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.fake.env["TMUX"] = "x"
+	e.fake.subOut = map[string]string{"new-window": "oops"}
+	e.handoff()
+	if got := e.model.StatusMessage(); !strings.Contains(got, "unexpected tmux output") {
+		t.Errorf("status = %q", got)
+	}
+	if len(e.model.AgentSessions()) != 0 {
+		t.Error("no session should be tracked")
 	}
 }
 
@@ -430,58 +504,124 @@ func TestHandoffTmuxFailureShowsStatus(t *testing.T) {
 	}
 }
 
-func fakeAgentHarness(t *testing.T, doc, replacement string) func(*config.Config) {
-	t.Helper()
-	script := filepath.Join(t.TempDir(), "fake-agent.sh")
-	body := fmt.Sprintf("#!/bin/sh\ntest -f \"$1\" || exit 3\ncat > %q <<'EOF'\n%sEOF\n", doc, replacement)
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
+func TestFocusReloadsDocumentsOnlyAfterAgentStarted(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.key("j")
+	added := docWith("http://api.invalid") + "  /added:\n    get:\n      operationId: addedByAgent\n      summary: Added\n"
+	writeTestFile(t, e.dir, "things.yaml", added)
+
+	if cmd := e.feed(tea.FocusMsg{}); cmd != nil {
+		t.Fatal("focus before any agent started must not reload")
 	}
-	return harnessWith("fake", config.HarnessEntry{Command: script, InteractiveArgs: []string{"{{context_file}}"}})
+	e.handoff()
+	cmd := e.feed(tea.FocusMsg{})
+	if cmd == nil {
+		t.Fatal("expected reload cmd after focus")
+	}
+	for _, msg := range runBatchCmds(cmd) {
+		e.feed(msg)
+	}
+	sel, ok := e.model.SelectedOperation()
+	if !ok || sel.Operation.OperationID != "other" && sel.Operation.OperationID != "listThings" {
+		t.Fatalf("selection lost: %+v", sel.Operation)
+	}
+	if !strings.Contains(e.model.View(), "addedByAgent") {
+		t.Error("view should contain the operation added while away")
+	}
+	if len(e.fake.calls("list-windows")) != 1 {
+		t.Errorf("focus should refresh liveness: %v", e.fake.tmuxCalls)
+	}
 }
 
-func TestHandoffOutsideTmuxReloadsAndKeepsOrFallsBackSelection(t *testing.T) {
-	added := docWith("http://api.invalid") + "  /added:\n    get:\n      operationId: addedByAgent\n      summary: Added\n"
-	full := docWith("http://api.invalid")
-	deleted := strings.Split(full, "  /things:")[0] + "  /other:" + strings.Split(full, "  /other:")[1]
-	cases := []struct {
-		name        string
-		replacement string
-		wantID      string
-		wantInView  string
-	}{
-		{"agent adds operation", added, "listThings", "addedByAgent"},
-		{"agent deletes selected operation", deleted, "other", "other"},
+func startAgents(e *handoffEnv, n int) {
+	e.fake.env["TMUX"] = "x"
+	for i := 0; i < n; i++ {
+		e.fake.subOut = map[string]string{"new-window": fmt.Sprintf("@%d", 10+i)}
+		e.handoff()
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			e := newHandoffEnv(t, envOpts{agentDoc: "things.yaml", agentNew: c.replacement})
-			e.key("j")
-			if sel, _ := e.model.SelectedOperation(); sel.Operation.OperationID != "listThings" {
-				t.Fatalf("setup: selected %q", sel.Operation.OperationID)
-			}
+}
 
-			cmd := e.handoff()
-			if cmd == nil {
-				t.Fatal("expected ExecProcess cmd")
-			}
-			cmd = e.feed(cmd())
-			if cmd == nil {
-				t.Fatal("expected reload cmd after agent exit")
-			}
-			e.feed(cmd())
+func TestAgentsListShowsAndJumps(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.key("j")
+	startAgents(e, 2)
+	e.fake.subOut = map[string]string{"list-windows": "@10\n@11"}
+	for _, msg := range runBatchCmds(e.key("A")) {
+		e.feed(msg)
+	}
+	view := e.model.View()
+	for _, want := range []string{"Agent windows", "running", "rio-claude-listThings", "GET /things", "enter jump"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view missing %q:\n%s", want, view)
+		}
+	}
+	e.feed(tea.KeyMsg{Type: tea.KeyDown})
+	cmd := e.feed(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected jump cmd")
+	}
+	e.feed(cmd())
+	sel := e.fake.calls("select-window")
+	if len(sel) != 1 || strings.Join(sel[0], " ") != "select-window -t @11" {
+		t.Fatalf("select-window calls = %v", sel)
+	}
+	e.key("esc")
+	if strings.Contains(e.model.View(), "Agent windows") {
+		t.Error("esc should close the list")
+	}
+}
 
-			sel, ok := e.model.SelectedOperation()
-			if !ok || sel.Operation.OperationID != c.wantID {
-				t.Fatalf("selected = %q ok=%v, want %q", sel.Operation.OperationID, ok, c.wantID)
-			}
-			if got := e.model.StatusMessage(); !strings.Contains(got, "Returned from fake") {
-				t.Errorf("status = %q", got)
-			}
-			if !strings.Contains(e.model.View(), c.wantInView) {
-				t.Errorf("view should contain %q after reload", c.wantInView)
-			}
-		})
+func TestAgentsListMarksExitedWindows(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	startAgents(e, 1)
+	e.fake.subOut = map[string]string{"list-windows": "@99"}
+	for _, msg := range runBatchCmds(e.key("A")) {
+		e.feed(msg)
+	}
+	if view := e.model.View(); !strings.Contains(view, "exited") {
+		t.Errorf("view should mark exited:\n%s", view)
+	}
+	if cmd := e.feed(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Error("exited window must not be jumped to")
+	}
+	if got := e.model.StatusMessage(); got != "window closed" {
+		t.Errorf("status = %q", got)
+	}
+	if len(e.fake.calls("select-window")) != 0 {
+		t.Error("select-window must not run")
+	}
+}
+
+func TestAgentsListForgetAndEmpty(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.key("A")
+	if view := e.model.View(); !strings.Contains(view, "No agent windows yet. Select an operation and press a.") {
+		t.Errorf("empty state missing:\n%s", view)
+	}
+	e.key("esc")
+	startAgents(e, 1)
+	for _, msg := range runBatchCmds(e.key("A")) {
+		e.feed(msg)
+	}
+	e.key("x")
+	if n := len(e.model.AgentSessions()); n != 0 {
+		t.Errorf("sessions after forget = %d", n)
+	}
+	if len(e.fake.calls("kill-window")) != 0 {
+		t.Error("forget must never kill a window")
+	}
+}
+
+func TestAgentsListOutsideTmuxShowsAttachHint(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.handoff()
+	e.fake.subOut = map[string]string{"list-windows": "@7"}
+	for _, msg := range runBatchCmds(e.key("A")) {
+		e.feed(msg)
+	}
+	e.feed(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := e.model.StatusMessage(); got != "run: tmux attach -t rio-agents" {
+		t.Errorf("status = %q", got)
 	}
 }
 
@@ -495,8 +635,8 @@ func TestHandoffWithoutSelectionUsesDocumentScope(t *testing.T) {
 	if hc.Scope != "document" || hc.Operation != nil || hc.Request != nil || hc.Response != nil || hc.Error != nil {
 		t.Fatalf("unexpected document context: %+v", hc)
 	}
-	if hc.SpecsDir == "" || len(e.fake.execCmds) != 1 {
-		t.Fatalf("specs_dir=%q execs=%d", hc.SpecsDir, len(e.fake.execCmds))
+	if hc.SpecsDir == "" || len(e.fake.calls("new-window")) != 1 {
+		t.Fatalf("specs_dir=%q tmux=%v", hc.SpecsDir, e.fake.tmuxCalls)
 	}
 }
 
@@ -542,7 +682,7 @@ func TestHandoffMissingHarnessOrInteractiveCommand(t *testing.T) {
 					t.Errorf("status %q missing %q", status, w)
 				}
 			}
-			if len(e.fake.tmuxCalls) != 0 || len(e.fake.execCmds) != 0 || len(e.contextFiles()) != 0 {
+			if len(e.fake.tmuxCalls) != 0 || len(e.contextFiles()) != 0 {
 				t.Errorf("nothing should be launched or written")
 			}
 			for _, size := range [][2]int{{80, 24}, {120, 32}} {
@@ -562,10 +702,10 @@ func TestHandoffMissingHarnessOrInteractiveCommand(t *testing.T) {
 func TestHandoffKeyListedInHelp(t *testing.T) {
 	found := false
 	for _, b := range tui.DefaultKeyMap().ShortHelp() {
-		found = found || (b.Help().Key == "a" && b.Help().Desc == "agent")
+		found = found || (b.Help().Key == "a" && b.Help().Desc == "open agent")
 	}
 	if !found {
-		t.Error("ShortHelp should list a agent")
+		t.Error("ShortHelp should list a open agent")
 	}
 	e := newHandoffEnv(t, envOpts{})
 	e.key("?")

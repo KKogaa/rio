@@ -26,6 +26,7 @@ const (
 	maxContextBodyBytes   = 64 * 1024
 	redactedValue         = "[REDACTED]"
 	tmuxTimeout           = 5 * time.Second
+	maxWindowNameLen      = 30
 	configHintFile        = "rio/config.json"
 )
 
@@ -387,20 +388,18 @@ func writeAndClose(f *os.File, content string) error {
 }
 
 type HandoffDeps struct {
-	LookPath    agent.LookPathFunc
-	Getenv      func(string) string
-	RuntimeDir  func() string
-	RunTmux     func(ctx context.Context, tmuxArgs []string) error
-	ExecProcess func(cmd *exec.Cmd, cb tea.ExecCallback) tea.Cmd
+	LookPath   agent.LookPathFunc
+	Getenv     func(string) string
+	RuntimeDir func() string
+	RunTmux    func(ctx context.Context, tmuxArgs []string) (string, error)
 }
 
 func defaultHandoffDeps() HandoffDeps {
 	return HandoffDeps{
-		LookPath:    exec.LookPath,
-		Getenv:      os.Getenv,
-		RuntimeDir:  func() string { return os.Getenv("XDG_RUNTIME_DIR") },
-		RunTmux:     defaultRunTmux,
-		ExecProcess: tea.ExecProcess,
+		LookPath:   exec.LookPath,
+		Getenv:     os.Getenv,
+		RuntimeDir: func() string { return os.Getenv("XDG_RUNTIME_DIR") },
+		RunTmux:    defaultRunTmux,
 	}
 }
 
@@ -417,23 +416,23 @@ func (d HandoffDeps) withOverrides(o HandoffDeps) HandoffDeps {
 	if o.RunTmux != nil {
 		d.RunTmux = o.RunTmux
 	}
-	if o.ExecProcess != nil {
-		d.ExecProcess = o.ExecProcess
-	}
 	return d
 }
 
-func defaultRunTmux(ctx context.Context, tmuxArgs []string) error {
+func defaultRunTmux(ctx context.Context, tmuxArgs []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, tmuxTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", tmuxArgs...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "tmux", tmuxArgs...).Output()
 	if err != nil {
-		if text := strings.TrimSpace(string(out)); text != "" {
-			return fmt.Errorf("%w: %s", err, text)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if text := strings.TrimSpace(string(exitErr.Stderr)); text != "" {
+				return "", fmt.Errorf("%w: %s", err, text)
+			}
 		}
-		return err
+		return "", err
 	}
-	return nil
+	return strings.TrimSpace(string(out)), nil
 }
 
 func WithHandoffDeps(deps HandoffDeps) Option {
@@ -445,8 +444,13 @@ func WithHandoffDeps(deps HandoffDeps) Option {
 type HandoffMode string
 
 const (
-	HandoffModeTmux HandoffMode = "tmux"
+	HandoffModeWindow  HandoffMode = "tmux-window"
+	HandoffModeSession HandoffMode = "tmux-session"
 )
+
+const agentTmuxSession = "rio-agents"
+
+var errTmuxMissing = errors.New("tmux not found on PATH")
 
 type handoffRequest struct {
 	cfg      config.Config
@@ -482,6 +486,10 @@ func prepareAgentHandoff(req handoffRequest) tea.Msg {
 		}}
 	}
 
+	if _, err := req.deps.LookPath("tmux"); err != nil {
+		return AgentHandoffResultMsg{Harness: hCfg.Name, Err: errTmuxMissing}
+	}
+
 	hc := BuildHandoffContext(req.input, time.Now())
 	content, err := FormatHandoffContext(hc)
 	if err != nil {
@@ -499,20 +507,84 @@ func prepareAgentHandoff(req handoffRequest) tea.Msg {
 		return AgentHandoffResultMsg{Harness: hCfg.Name, Err: err}
 	}
 
-	if req.deps.Getenv("TMUX") == "" {
-		return agentHandoffReadyMsg{
-			Harness:     hCfg.Name,
-			Binary:      binary,
-			Args:        rendered.Args,
-			Dir:         workdir,
-			ContextFile: ctxPath,
-			SelectedKey: req.selected,
+	label := handoffLabel(req.input.Selected)
+	name := agentWindowName(hCfg.Name, label.name)
+	command := append([]string{"--", binary}, rendered.Args...)
+	insideTmux := req.deps.Getenv("TMUX") != ""
+	mode, tmuxSession := HandoffModeWindow, ""
+	if !insideTmux {
+		mode, tmuxSession = HandoffModeSession, agentTmuxSession
+	}
+	windowID, err := openAgentWindow(context.Background(), req.deps, insideTmux, name, workdir, command)
+	msg := AgentHandoffResultMsg{Mode: mode, Harness: hCfg.Name, ContextFile: ctxPath, Err: err}
+	if err != nil {
+		return msg
+	}
+	msg.Session = AgentSession{
+		WindowID:    windowID,
+		Name:        name,
+		Harness:     hCfg.Name,
+		Target:      label.target,
+		TmuxSession: tmuxSession,
+		StartedAt:   time.Now(),
+	}
+	return msg
+}
+
+type handoffTarget struct{ name, target string }
+
+func handoffLabel(entry *OperationEntry) handoffTarget {
+	if entry == nil {
+		return handoffTarget{name: "docs", target: "documents"}
+	}
+	op := entry.Operation
+	target := op.Method + " " + op.Path
+	if op.OperationID != "" {
+		return handoffTarget{name: op.OperationID, target: target}
+	}
+	return handoffTarget{name: op.Method + "-" + op.Path, target: target}
+}
+
+func agentWindowName(harness, label string) string {
+	name := "rio-" + harness + "-" + label
+	runes := []rune(name)
+	for i, r := range runes {
+		if !isWindowNameRune(r) {
+			runes[i] = '-'
 		}
 	}
+	if len(runes) > maxWindowNameLen {
+		runes = runes[:maxWindowNameLen]
+	}
+	return string(runes)
+}
 
-	tmuxArgs := append([]string{"split-window", "-h", "-c", workdir, "--", binary}, rendered.Args...)
-	err = req.deps.RunTmux(context.Background(), tmuxArgs)
-	return AgentHandoffResultMsg{Mode: HandoffModeTmux, Harness: hCfg.Name, ContextFile: ctxPath, Err: err}
+func isWindowNameRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
+}
+
+func openAgentWindow(ctx context.Context, deps HandoffDeps, insideTmux bool, name, workdir string, command []string) (string, error) {
+	create := []string{"-d", "-P", "-F", "#{window_id}", "-n", name, "-c", workdir}
+	create = append(create, command...)
+	args := append([]string{"new-window"}, create...)
+	if !insideTmux {
+		args = outsideTmuxArgs(ctx, deps, create)
+	}
+	out, err := deps.RunTmux(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(out, "@") {
+		return "", fmt.Errorf("unexpected tmux output %q", out)
+	}
+	return out, nil
+}
+
+func outsideTmuxArgs(ctx context.Context, deps HandoffDeps, create []string) []string {
+	if _, err := deps.RunTmux(ctx, []string{"has-session", "-t", "=" + agentTmuxSession}); err != nil {
+		return append([]string{"new-session", "-d", "-s", agentTmuxSession}, create[1:]...)
+	}
+	return append([]string{"new-window", "-t", "=" + agentTmuxSession + ":"}, create...)
 }
 
 func handoffWorkdir(specsDir string) string {
@@ -528,13 +600,17 @@ func handoffWorkdir(specsDir string) string {
 	return wd
 }
 
-func handoffStatus(harness string, mode HandoffMode, err error) (string, bool) {
+func handoffStatus(msg AgentHandoffResultMsg) (string, bool) {
+	harness, mode, err := msg.Harness, msg.Mode, msg.Err
 	if err == nil {
-		return fmt.Sprintf("Opened %s in tmux pane", harness), false
+		return handoffSuccessStatus(msg), false
+	}
+	if errors.Is(err, errTmuxMissing) {
+		return "Agent handoff needs tmux on PATH", true
 	}
 	var agentErr *agent.AgentError
 	if !errors.As(err, &agentErr) {
-		if mode == HandoffModeTmux {
+		if mode == HandoffModeWindow || mode == HandoffModeSession {
 			return fmt.Sprintf("Failed to open %s in tmux: %v", harness, err), true
 		}
 		return fmt.Sprintf("Agent %q handoff failed: %v", harness, err), true

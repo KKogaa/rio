@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -92,6 +91,8 @@ type Model struct {
 	handoffFiles     *handoffTracker
 	overrides        map[string]requestOverride
 	externalEditor   ExternalEditorDeps
+	agents           []AgentSession
+	agentList        *agentList
 }
 
 func NewModel() Model {
@@ -262,19 +263,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleExternalEditDone(msg)
 
 	case AgentHandoffResultMsg:
-		text, isErr := handoffStatus(msg.Harness, msg.Mode, msg.Err)
-		m.setStatus(text, isErr)
-		return m, nil
+		return m.handleAgentHandoffResult(msg)
 
-	case agentHandoffReadyMsg:
-		cmd := exec.Command(msg.Binary, msg.Args...)
-		cmd.Dir = msg.Dir
-		return m, m.handoffDeps.ExecProcess(cmd, func(err error) tea.Msg {
-			return AgentHandoffExitedMsg{Harness: msg.Harness, SelectedKey: msg.SelectedKey, Err: err}
-		})
+	case agentWindowsMsg:
+		return m.handleAgentWindows(msg)
 
-	case AgentHandoffExitedMsg:
-		return m.handleAgentExited(msg)
+	case agentJumpMsg:
+		return m.handleAgentJump(msg)
+
+	case tea.FocusMsg:
+		return m.handleFocus()
 
 	case OperationAddedMsg:
 		return m.handleOperationAdded(msg)
@@ -294,6 +292,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyMsg:
+		if m.agentList != nil {
+			return m.handleAgentsKey(msg)
+		}
 		if m.serverPrompt != nil {
 			return m.handleServerPromptKey(msg)
 		}
@@ -403,6 +404,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Agent):
 		return m, m.agentHandoffCmd()
+
+	case key.Matches(msg, m.keys.Agents):
+		return m.openAgentList()
 	}
 
 	return m.routeFocusedKey(msg)
@@ -641,6 +645,9 @@ func (m Model) View() string {
 		return m.contractsView.View(m.layout, m.specsDir, m.spinner.View(), m.styles)
 	}
 
+	if m.agentList != nil {
+		return m.agentsView()
+	}
 	if m.serverPrompt != nil {
 		return m.serverPromptView()
 	}
@@ -682,6 +689,9 @@ func (m Model) renderHeader() string {
 		if srv := m.sessionServers[entry.DocPath]; srv != "" {
 			meta += "  server override: " + srv
 		}
+	}
+	if len(m.agents) > 0 {
+		meta += fmt.Sprintf("  agents %d", len(m.agents))
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, title, m.styles.HeaderMeta.Render(meta))
 }
@@ -802,7 +812,7 @@ func collectUniqueDocPaths(items []OperationEntry) []string {
 
 func Run(opts ...tea.ProgramOption) error {
 	programOpts := make([]tea.ProgramOption, 0, len(opts)+1)
-	programOpts = append(programOpts, tea.WithAltScreen())
+	programOpts = append(programOpts, tea.WithAltScreen(), tea.WithReportFocus())
 	programOpts = append(programOpts, opts...)
 
 	model := NewModel()
@@ -846,16 +856,6 @@ func (m Model) handoffResult(entry OperationEntry, example string) *HandoffResul
 		out.Response = &resp
 	}
 	return out
-}
-
-func (m Model) handleAgentExited(msg AgentHandoffExitedMsg) (tea.Model, tea.Cmd) {
-	if msg.Err != nil {
-		m.setStatus(fmt.Sprintf("Agent %q exited with error: %v", msg.Harness, msg.Err), true)
-	} else {
-		m.setStatus(fmt.Sprintf("Returned from %s — reloaded documents", msg.Harness), false)
-	}
-	m.loadingSpecs = true
-	return m, m.ReloadSpecsCmd(msg.SelectedKey)
 }
 
 func (m *Model) setStatus(text string, isErr bool) {
