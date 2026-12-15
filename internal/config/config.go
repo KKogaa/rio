@@ -37,6 +37,8 @@ type Config struct {
 	MCP               MCPConfig               `json:"mcp"`
 	// MinScrubbedSecretLen is the shortest secret removed from errors and agent context.
 	MinScrubbedSecretLen int `json:"min_scrubbed_secret_len"`
+	// WorkflowsDir overrides where workflow files live.
+	WorkflowsDir string `json:"workflows_dir,omitempty"`
 }
 
 func DefaultConfig() Config {
