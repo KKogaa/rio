@@ -8,6 +8,8 @@ type KeyMap struct {
 	PageUp        key.Binding
 	PageDown      key.Binding
 	Send          key.Binding
+	Edit          key.Binding
+	NewOp         key.Binding
 	PrevExample   key.Binding
 	NextExample   key.Binding
 	NextPane      key.Binding
@@ -42,6 +44,14 @@ func DefaultKeyMap() KeyMap {
 		Send: key.NewBinding(
 			key.WithKeys("enter", "r"),
 			key.WithHelp("enter/r", "send"),
+		),
+		Edit: key.NewBinding(
+			key.WithKeys("e"),
+			key.WithHelp("e", "edit"),
+		),
+		NewOp: key.NewBinding(
+			key.WithKeys("n"),
+			key.WithHelp("n", "new"),
 		),
 		PrevExample: key.NewBinding(
 			key.WithKeys("["),
@@ -92,15 +102,15 @@ func DefaultKeyMap() KeyMap {
 
 func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{
-		k.Up, k.Down, k.Send, k.NextExample, k.NextPane, k.Cancel, k.Help, k.Quit,
+		k.Up, k.Down, k.Send, k.Edit, k.NewOp, k.NextExample, k.NextPane, k.Help, k.Quit,
 	}
 }
 
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown},
-		{k.Send, k.PrevExample, k.NextExample, k.Cancel},
-		{k.Reload, k.NextPane, k.PrevPane, k.FocusSpecs},
-		{k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
+		{k.Send, k.Edit, k.NewOp, k.Cancel},
+		{k.PrevExample, k.NextExample, k.Reload, k.NextPane},
+		{k.PrevPane, k.FocusSpecs, k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
 	}
 }

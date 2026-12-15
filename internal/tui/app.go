@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -73,6 +74,7 @@ type Model struct {
 	cancelRun        context.CancelFunc
 	selectedExamples map[string]string
 	results          map[string]specResult
+	editor           *Editor
 	quitting         bool
 }
 
@@ -174,6 +176,10 @@ func (m Model) ResponseScrollOffset() int {
 	return m.responsePane.YOffset()
 }
 
+func (m Model) EditorOpen() bool {
+	return m.editor != nil
+}
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -216,6 +222,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncResponseContent(true)
 		return m, nil
 
+	case CaseSavedMsg:
+		return m.handleCaseSaved(msg)
+
+	case OperationAddedMsg:
+		return m.handleOperationAdded(msg)
+
 	case spinner.TickMsg:
 		if !m.inFlight {
 			return m, nil
@@ -226,7 +238,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyMsg:
+		if m.editor != nil {
+			return m.handleEditorKey(msg)
+		}
 		return m.handleKey(msg)
+	}
+
+	if m.editor != nil {
+		return m, m.editor.Update(msg, m.submitEditor)
 	}
 
 	return m, nil
@@ -293,6 +312,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Send):
 		return m.triggerSend()
+
+	case key.Matches(msg, m.keys.Edit):
+		return m.openCaseEditor()
+
+	case key.Matches(msg, m.keys.NewOp):
+		return m.openNewOpEditor()
 	}
 
 	return m.routeFocusedKey(msg)
@@ -432,6 +457,9 @@ func (m *Model) clearInFlight() {
 func (m *Model) applyLayout(width, height int) {
 	m.layout = ComputeLayout(width, height, m.help.ShowAll)
 	m.help.Width = width
+	if m.editor != nil {
+		m.editor.SetSize(width, max(height-m.layout.HeaderHeight-1, 8))
+	}
 	if m.layout.Mode == LayoutTooSmall {
 		return
 	}
@@ -442,6 +470,7 @@ func (m *Model) applyLayout(width, height int) {
 }
 
 func (m *Model) syncSelectedContent(resetScroll bool) {
+	m.specList.SetActiveExamples(m.selectedExamples)
 	entry, ok := m.specList.Selected()
 	if !ok {
 		m.requestPane.SetContent(m.styles.EmptyState.Render("Select an operation to inspect its request payload."))
@@ -521,6 +550,12 @@ func (m Model) View() string {
 	}
 
 	header := m.renderHeader()
+	if m.editor != nil {
+		editorView := m.editor.View(m.styles)
+		helpView := m.editor.HelpLine(m.styles)
+		return lipgloss.JoinVertical(lipgloss.Left, header, editorView, helpView)
+	}
+
 	specsView := m.specList.View(m.focus == PaneSpecs, m.styles)
 	reqView := m.requestPane.View(m.focus == PaneRequest, "", m.styles)
 	respView := m.responsePane.View(m.focus == PaneResponse, m.responseBadge(), m.styles)
@@ -570,6 +605,105 @@ func (m Model) responseBadge() string {
 		return fmt.Sprintf("[%d %s]", res.response.StatusCode, formatDuration(res.response.Duration))
 	}
 	return ""
+}
+
+func (m Model) openCaseEditor() (tea.Model, tea.Cmd) {
+	entry, ok := m.specList.Selected()
+	if !ok {
+		return m, nil
+	}
+	ed := NewCaseEditor(entry, m.activeExample(entry), m.specsDir)
+	if m.layout.Width > 0 && m.layout.Height > 0 {
+		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
+	}
+	m.editor = ed
+	return m, textinput.Blink
+}
+
+func (m Model) openNewOpEditor() (tea.Model, tea.Cmd) {
+	ed := NewOperationEditor()
+	if m.layout.Width > 0 && m.layout.Height > 0 {
+		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
+	}
+	m.editor = ed
+	return m, textinput.Blink
+}
+
+func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyCtrlC:
+		m.cancelActiveRun()
+		m.quitting = true
+		return m, tea.Quit
+	case tea.KeyEsc:
+		m.editor = nil
+		return m, nil
+	}
+	return m, m.editor.Update(msg, m.submitEditor)
+}
+
+func (m Model) submitEditor(ed *Editor) tea.Cmd {
+	if ed.Mode() == EditorModeCase {
+		caseSpec, err := ed.validateAndBuildCase()
+		if err != nil {
+			ed.SetError(err.Error())
+			return nil
+		}
+		ed.saving = true
+		return saveCaseCmd(m.specsDir, ed.entry, caseSpec, m.timeout)
+	}
+
+	serverURL, opSpec, err := ed.validateAndBuildNewOp()
+	if err != nil {
+		ed.SetError(err.Error())
+		return nil
+	}
+	ed.saving = true
+
+	selectedPath := ""
+	if selected, ok := m.specList.Selected(); ok {
+		selectedPath = selected.DocPath
+	}
+	existingPaths := collectUniqueDocPaths(m.specList.Items())
+	return addOperationCmd(m.specsDir, existingPaths, selectedPath, serverURL, opSpec, m.timeout)
+}
+
+func (m Model) handleCaseSaved(msg CaseSavedMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		if m.editor != nil {
+			m.editor.SetError(msg.Err.Error())
+		}
+		return m, nil
+	}
+	m.editor = nil
+	m.selectedExamples[msg.OperationKey] = msg.CaseName
+	m.loadingSpecs = true
+	return m, m.ReloadSpecsCmd(msg.OperationKey)
+}
+
+func (m Model) handleOperationAdded(msg OperationAddedMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		if m.editor != nil {
+			m.editor.SetError(msg.Err.Error())
+		}
+		return m, nil
+	}
+	m.editor = nil
+	m.loadingSpecs = true
+	return m, m.ReloadSpecsCmd(msg.OperationKey)
+}
+
+func collectUniqueDocPaths(items []OperationEntry) []string {
+	paths := make([]string, 0, len(items))
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if item.DocPath == "" || seen[item.DocPath] {
+			continue
+		}
+		seen[item.DocPath] = true
+		paths = append(paths, item.DocPath)
+	}
+	return paths
 }
 
 func Run(opts ...tea.ProgramOption) error {
