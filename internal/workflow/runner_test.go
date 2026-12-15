@@ -527,7 +527,7 @@ func TestRunEqualsKeepsLargeNumbersExact(t *testing.T) {
 	w := f.parse(t, `
 name: exact
 steps:
-  - {name: create, project: USERS, operation: createUser, expect: {status: 201, body: [{path: $.id, equals: ` + bigID + `}]}}
+  - {name: create, project: USERS, operation: createUser, expect: {status: 201, body: [{path: $.id, equals: `+bigID+`}]}}
   - {name: other, project: USERS, operation: createUser, expect: {status: 201, body: [{path: $.id, equals: 9007199254740992}]}}
 `)
 

@@ -33,11 +33,11 @@ type ProjectSendInput struct {
 // PreparedProjectSend is a request ready to send, holding real secret values.
 type PreparedProjectSend struct {
 	PreparedSend
-	Echo        core.Request
-	Env         string
-	Secrets     []env.Var
-	Vars        map[string]string
-	EnvVars     map[string]string
+	Echo    core.Request
+	Env     string
+	Secrets []env.Var
+	Vars    map[string]string
+	EnvVars map[string]string
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
