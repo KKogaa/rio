@@ -25,6 +25,9 @@ func NewHTTPExecutor(timeout time.Duration) *HTTPExecutor {
 }
 
 func NewHTTPExecutorWithClient(client *http.Client) *HTTPExecutor {
+	if client == nil {
+		client = http.DefaultClient
+	}
 	return &HTTPExecutor{client: client}
 }
 

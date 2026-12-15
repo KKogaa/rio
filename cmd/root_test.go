@@ -2,6 +2,7 @@ package cmd_test
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -50,5 +51,21 @@ func TestRootCmdTTYLaunchesTUI(t *testing.T) {
 	}
 	if !tuiCalled {
 		t.Fatal("expected TUI to launch when attached to a TTY")
+	}
+}
+
+func TestIsTerminalFileRejectsDevNullAndNil(t *testing.T) {
+	if cmd.IsTerminalFile(nil) {
+		t.Fatal("expected nil file not to be treated as a terminal")
+	}
+
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	defer devNull.Close()
+
+	if cmd.IsTerminalFile(devNull) {
+		t.Fatalf("expected %s not to be treated as a terminal", os.DevNull)
 	}
 }

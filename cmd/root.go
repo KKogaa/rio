@@ -8,14 +8,17 @@ import (
 	"github.com/KKogaa/rio/cmd/list"
 	"github.com/KKogaa/rio/cmd/send"
 	"github.com/KKogaa/rio/internal/tui"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
 
 func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root := &cobra.Command{
-		Use:   "rio",
-		Short: "rio: interactive TUI and scriptable HTTP client",
-		Long:  "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by JSON spec files.",
+		Use:           "rio",
+		Short:         "rio: interactive TUI and scriptable HTTP client",
+		Long:          "rio is an interactive Bubble Tea TUI and non-interactive HTTP client driven by JSON spec files.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if isTTY() {
 				return runTUI()
@@ -42,16 +45,13 @@ func Execute() {
 }
 
 func isInteractiveTTY() bool {
-	return isCharDevice(os.Stdin) && isCharDevice(os.Stdout)
+	return IsTerminalFile(os.Stdin) && IsTerminalFile(os.Stdout)
 }
 
-func isCharDevice(f *os.File) bool {
+func IsTerminalFile(f *os.File) bool {
 	if f == nil {
 		return false
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (info.Mode() & os.ModeCharDevice) != 0
+	fd := f.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }

@@ -65,6 +65,9 @@ func Load(path string) (Config, error) {
 	if cfg.SpecsDir == "" {
 		cfg.SpecsDir = DefaultConfig().SpecsDir
 	}
+	if cfg.DefaultHarness == "" {
+		cfg.DefaultHarness = DefaultConfig().DefaultHarness
+	}
 	if cfg.Harnesses == nil {
 		cfg.Harnesses = map[string]HarnessEntry{}
 	}

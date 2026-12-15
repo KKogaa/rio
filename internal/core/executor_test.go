@@ -252,3 +252,65 @@ func TestHTTPExecutorTimeoutAndUnreachableErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestHTTPExecutorInvalidRequestAndDecodeErrors(t *testing.T) {
+	t.Run("missing method or url returns ErrKindInvalidRequest", func(t *testing.T) {
+		cases := []core.Request{
+			{Name: "no-method", Method: "", URL: "http://localhost/test"},
+			{Name: "no-url", Method: http.MethodGet, URL: ""},
+		}
+
+		exec := core.NewHTTPExecutor(2 * time.Second)
+		for _, req := range cases {
+			_, err := exec.Execute(context.Background(), req)
+			if err == nil {
+				t.Fatalf("expected error for %s", req.Name)
+			}
+
+			var reqErr *core.RequestError
+			if !errors.As(err, &reqErr) {
+				t.Fatalf("expected *core.RequestError, got %T: %v", err, err)
+			}
+			if reqErr.Kind != core.ErrKindInvalidRequest {
+				t.Fatalf("expected Kind=%s, got %s", core.ErrKindInvalidRequest, reqErr.Kind)
+			}
+		}
+	})
+
+	t.Run("malformed json returns ErrKindDecode with partial response", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("X-Trace", "abc")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{broken json`)
+		}))
+		defer srv.Close()
+
+		exec := core.NewHTTPExecutor(2 * time.Second)
+		resp, err := exec.Execute(context.Background(), core.Request{
+			Name:   "broken-json",
+			Method: http.MethodGet,
+			URL:    srv.URL,
+		})
+		if err == nil {
+			t.Fatal("expected decode error")
+		}
+
+		var reqErr *core.RequestError
+		if !errors.As(err, &reqErr) {
+			t.Fatalf("expected *core.RequestError, got %T: %v", err, err)
+		}
+		if reqErr.Kind != core.ErrKindDecode {
+			t.Fatalf("expected Kind=%s, got %s", core.ErrKindDecode, reqErr.Kind)
+		}
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("expected partial response status 502, got %d", resp.StatusCode)
+		}
+		if resp.Headers.Get("X-Trace") != "abc" {
+			t.Fatalf("expected partial response header X-Trace=abc, got %q", resp.Headers.Get("X-Trace"))
+		}
+		if resp.RawBody != `{broken json` {
+			t.Fatalf("expected partial response RawBody, got %q", resp.RawBody)
+		}
+	})
+}
