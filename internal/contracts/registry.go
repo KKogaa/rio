@@ -25,6 +25,7 @@ func NewRegistry() *Registry {
 func NewDefaultRegistry() *Registry {
 	r := NewRegistry()
 	r.Register(SourceFiles, NewFileDetector())
+	r.Register(SourceLive, NewLiveDetector())
 	return r
 }
 

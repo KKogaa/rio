@@ -24,10 +24,12 @@ var DetectCmd = NewCommand(Options{})
 
 func NewCommand(opts Options) *cobra.Command {
 	var (
-		source     string
-		dirFlag    string
-		fileFlag   string
-		jsonOutput bool
+		source      string
+		dirFlag     string
+		fileFlag    string
+		urlFlag     string
+		headerFlags []string
+		jsonOutput  bool
 	)
 
 	cmd := &cobra.Command{
@@ -41,9 +43,17 @@ func NewCommand(opts Options) *cobra.Command {
 				registry = contracts.NewDefaultRegistry()
 			}
 
-			target, err := resolveTarget(fileFlag, dirFlag, opts.WorkDir)
+			effectiveSource, target, headers, err := resolveDetectInput(
+				source,
+				cmd.Flags().Changed("source"),
+				fileFlag,
+				dirFlag,
+				urlFlag,
+				headerFlags,
+				opts.WorkDir,
+			)
 			if err != nil {
-				return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
+				return classifyInputError(jsonOutput, err)
 			}
 
 			ctx := cmd.Context()
@@ -51,7 +61,7 @@ func NewCommand(opts Options) *cobra.Command {
 				ctx = context.Background()
 			}
 
-			result, err := registry.Detect(ctx, source, target)
+			result, err := runDetect(ctx, registry, effectiveSource, target, headers)
 			if err != nil {
 				return classifyDetectError(jsonOutput, err)
 			}
@@ -60,9 +70,11 @@ func NewCommand(opts Options) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&source, "source", contracts.SourceFiles, "Contract source to scan (files)")
+	cmd.Flags().StringVar(&source, "source", contracts.SourceFiles, "Contract source to scan (files, live)")
 	cmd.Flags().StringVar(&dirFlag, "dir", "", "Directory to scan for API contract files")
 	cmd.Flags().StringVar(&fileFlag, "file", "", "Explicit OpenAPI/Swagger file to parse")
+	cmd.Flags().StringVar(&urlFlag, "url", "", "Base URL or direct OpenAPI/Swagger document URL to probe")
+	cmd.Flags().StringArrayVar(&headerFlags, "header", nil, "Custom HTTP header for live URL probing (Key: Value)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output detected endpoints as JSON")
 
 	return cmd
@@ -92,12 +104,98 @@ func resolvePath(path, workDir string) string {
 	return filepath.Join(workDir, path)
 }
 
+var errInvalidDetectArg = errors.New("invalid detect argument")
+
+func resolveDetectInput(
+	source string,
+	sourceExplicit bool,
+	fileFlag, dirFlag, urlFlag string,
+	headerFlags []string,
+	workDir string,
+) (string, string, map[string]string, error) {
+	trimmedURL := strings.TrimSpace(urlFlag)
+	effectiveSource := source
+	if trimmedURL != "" && !sourceExplicit {
+		effectiveSource = contracts.SourceLive
+	}
+	normSource := strings.ToLower(strings.TrimSpace(effectiveSource))
+
+	if trimmedURL != "" {
+		if normSource != contracts.SourceLive {
+			return "", "", nil, fmt.Errorf("%w: --url cannot be used with --source %s", errInvalidDetectArg, effectiveSource)
+		}
+		if fileFlag != "" || dirFlag != "" {
+			return "", "", nil, fmt.Errorf("%w: --url cannot be combined with --file or --dir", errInvalidDetectArg)
+		}
+	}
+
+	if normSource == contracts.SourceLive {
+		if trimmedURL == "" {
+			return "", "", nil, fmt.Errorf("%w: --url is required when --source is live", errInvalidDetectArg)
+		}
+		headers, err := parseHeaderFlags(headerFlags)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("%w: %v", errInvalidDetectArg, err)
+		}
+		return effectiveSource, trimmedURL, headers, nil
+	}
+
+	if len(headerFlags) > 0 {
+		return "", "", nil, fmt.Errorf("%w: --header is only supported with live URL detection", errInvalidDetectArg)
+	}
+
+	target, err := resolveTarget(fileFlag, dirFlag, workDir)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return effectiveSource, target, nil, nil
+}
+
+func parseHeaderFlags(rawHeaders []string) (map[string]string, error) {
+	if len(rawHeaders) == 0 {
+		return nil, nil
+	}
+	headers := make(map[string]string, len(rawHeaders))
+	for _, raw := range rawHeaders {
+		key, val, ok := strings.Cut(raw, ":")
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("invalid header %q: expected Key: Value format", raw)
+		}
+		headers[key] = val
+	}
+	return headers, nil
+}
+
+func runDetect(ctx context.Context, registry *contracts.Registry, source, target string, headers map[string]string) (contracts.DetectResult, error) {
+	if strings.EqualFold(strings.TrimSpace(source), contracts.SourceLive) && len(headers) > 0 {
+		if det, ok := registry.Get(contracts.SourceLive); ok {
+			if liveDet, ok := det.(*contracts.LiveDetector); ok {
+				endpoints, err := liveDet.WithHeaders(headers).Detect(ctx, target)
+				if err != nil {
+					return contracts.DetectResult{}, err
+				}
+				return contracts.DetectResult{Endpoints: endpoints}, nil
+			}
+		}
+	}
+	return registry.Detect(ctx, source, target)
+}
+
+func classifyInputError(jsonOutput bool, err error) *cli.CommandError {
+	if errors.Is(err, errInvalidDetectArg) {
+		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, err.Error(), err)
+	}
+	return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
+}
+
 func classifyDetectError(jsonOutput bool, err error) *cli.CommandError {
 	var parseErr *contracts.ParseError
 	if errors.As(err, &parseErr) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidSpec, err.Error(), err)
 	}
-	if errors.Is(err, contracts.ErrUnknownSource) {
+	if errors.Is(err, contracts.ErrUnknownSource) || errors.Is(err, contracts.ErrInvalidLiveURL) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, err.Error(), err)
 	}
 	return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)

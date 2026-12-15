@@ -3,6 +3,7 @@ package contracts_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/KKogaa/rio/internal/contracts"
@@ -22,6 +23,9 @@ func TestRegistryRegisterLookupAndDispatch(t *testing.T) {
 	if _, ok := reg.Get(contracts.SourceFiles); !ok {
 		t.Fatal("expected default registry to include files detector")
 	}
+	if _, ok := reg.Get(contracts.SourceLive); !ok {
+		t.Fatal("expected default registry to include live detector")
+	}
 
 	reg.Register("url", stubDetector{
 		endpoints: []contracts.Endpoint{
@@ -30,7 +34,7 @@ func TestRegistryRegisterLookupAndDispatch(t *testing.T) {
 	})
 
 	sources := reg.Sources()
-	if len(sources) != 2 || sources[0] != "files" || sources[1] != "url" {
+	if !slices.Contains(sources, "files") || !slices.Contains(sources, "live") || !slices.Contains(sources, "url") {
 		t.Fatalf("unexpected sources list: %+v", sources)
 	}
 
@@ -51,7 +55,8 @@ func TestRegistryAutoAggregatesRegisteredDetectors(t *testing.T) {
 	dir := t.TempDir()
 	writeFixture(t, dir, "openapi.yaml", "openapi: \"3.0.0\"\npaths:\n  /local:\n    get: {}\n")
 
-	reg := contracts.NewDefaultRegistry()
+	reg := contracts.NewRegistry()
+	reg.Register(contracts.SourceFiles, contracts.NewFileDetector())
 	reg.Register("custom", stubDetector{
 		endpoints: []contracts.Endpoint{
 			{Method: "POST", Path: "/custom", Source: contracts.SourceAgent},

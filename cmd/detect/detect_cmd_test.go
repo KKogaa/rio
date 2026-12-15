@@ -3,9 +3,13 @@ package detect_test
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/KKogaa/rio/cmd/detect"
@@ -200,4 +204,163 @@ func TestDetectCmdUnknownSourceReturnsError(t *testing.T) {
 	if !strings.Contains(err.Error(), "invalid_argument") {
 		t.Fatalf("expected invalid_argument error, got %q", err.Error())
 	}
+}
+
+func TestDetectCmdLiveURLProbeAndDirectFetch(t *testing.T) {
+	t.Run("probes standard path from base URL and attaches base URL", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v3/api-docs" {
+				_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/books":{"get":{"summary":"List books"}}}}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--url", srv.URL, "--json"})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+
+		var result contracts.DetectResult
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+			t.Fatalf("invalid JSON output: %v\nraw: %s", err, stdout.String())
+		}
+		if len(result.Endpoints) != 1 {
+			t.Fatalf("expected 1 endpoint, got %+v", result.Endpoints)
+		}
+		ep := result.Endpoints[0]
+		if ep.Method != "GET" || ep.Path != "/books" || ep.BaseURL != srv.URL || ep.Source != contracts.SourceLiveDoc {
+			t.Fatalf("unexpected endpoint: %+v", ep)
+		}
+	})
+
+	t.Run("fetches direct doc URL without fallback probes", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Path == "/custom/schema.yaml" {
+				_, _ = w.Write([]byte("openapi: \"3.0.3\"\npaths:\n  /ping:\n    get:\n      summary: Ping\n"))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetArgs([]string{"--url", srv.URL + "/custom/schema.yaml", "--json"})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected 1 request for direct URL, got %d", calls.Load())
+		}
+
+		var result contracts.DetectResult
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+			t.Fatalf("invalid JSON output: %v", err)
+		}
+		if len(result.Endpoints) != 1 || result.Endpoints[0].Path != "/ping" || result.Endpoints[0].BaseURL != srv.URL {
+			t.Fatalf("unexpected endpoints: %+v", result.Endpoints)
+		}
+	})
+}
+
+func TestDetectCmdLiveURLHeadersAndErrors(t *testing.T) {
+	t.Run("forwards repeatable --header flags including commas", func(t *testing.T) {
+		var gotAuth, gotAccept string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			gotAccept = r.Header.Get("Accept")
+			if r.URL.Path == "/openapi.json" && gotAuth == "Bearer tok-123" {
+				_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/me":{"get":{"summary":"Current user"}}}}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+
+		cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetArgs([]string{
+			"--url", srv.URL,
+			"--header", "Authorization: Bearer tok-123",
+			"--header", "Accept: application/json, application/yaml",
+			"--json",
+		})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if gotAuth != "Bearer tok-123" || gotAccept != "application/json, application/yaml" {
+			t.Fatalf("unexpected headers: auth=%q accept=%q", gotAuth, gotAccept)
+		}
+	})
+
+	t.Run("404 on all known paths returns non-zero JSON error listing attempted paths", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		defer srv.Close()
+
+		cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+		cmd.SetArgs([]string{"--url", srv.URL, "--json"})
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatal("expected non-zero error when all doc paths return 404")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "/openapi.json") || !strings.Contains(msg, "/swagger/v1/swagger.json") {
+			t.Fatalf("expected error to list attempted paths, got %q", msg)
+		}
+	})
+
+	t.Run("unreachable host returns non-zero JSON error", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+
+		cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+		cmd.SetArgs([]string{"--url", "http://" + addr, "--json"})
+
+		err = cmd.Execute()
+		if err == nil {
+			t.Fatal("expected error for unreachable host")
+		}
+		if !strings.Contains(err.Error(), "io_error") {
+			t.Fatalf("expected io_error JSON payload, got %q", err.Error())
+		}
+	})
+
+	t.Run("invalid live flag combinations return invalid_argument", func(t *testing.T) {
+		cases := [][]string{
+			{"--source", "live", "--json"},
+			{"--source", "files", "--url", "http://localhost:8080", "--json"},
+			{"--url", "http://localhost:8080", "--file", "openapi.yaml", "--json"},
+			{"--url", "http://localhost:8080", "--header", "MalformedHeader", "--json"},
+			{"--url", "ftp://localhost:8080/openapi.json", "--json"},
+		}
+		for _, args := range cases {
+			cmd := detect.NewCommand(detect.Options{WorkDir: t.TempDir()})
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for args %v", args)
+			}
+			if !strings.Contains(err.Error(), "invalid_argument") {
+				t.Fatalf("expected invalid_argument for args %v, got %q", args, err.Error())
+			}
+		}
+	})
 }
