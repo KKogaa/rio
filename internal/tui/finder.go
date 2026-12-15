@@ -82,32 +82,49 @@ func buildFindItems(docs []DocumentGroup) []findItem {
 		if len(doc.Operations) == 0 {
 			continue
 		}
-		items = append(items, findItem{
-			kind: findDoc, label: doc.Label, detail: doc.Path,
-			haystack: doc.Label, docPath: doc.Path,
-			opKey: OperationEntry{DocLabel: doc.Label, Operation: doc.Operations[0]}.Key(),
-		})
-		for _, op := range doc.Operations {
-			entry := OperationEntry{DocLabel: doc.Label, DocPath: doc.Path, Operation: op}
-			method := strings.ToUpper(op.Method)
-			items = append(items, findItem{
-				kind: findOp, method: method, label: op.Path,
-				detail:   strings.TrimSpace(op.OperationID + " " + op.Summary),
-				haystack: strings.Join([]string{method, op.Path, op.OperationID, op.Summary, doc.Label}, " "),
-				opKey:    entry.Key(), docPath: doc.Path, pathLen: len([]rune(op.Path)),
-			})
-			for _, ex := range op.Examples {
-				items = append(items, findItem{
-					kind: findCase, method: method, label: op.Path + " · " + ex,
-					detail:   doc.Label,
-					haystack: strings.Join([]string{method, op.Path, op.OperationID, op.Summary, doc.Label, "case", ex}, " "),
-					opKey:    entry.Key(), caseName: ex, docPath: doc.Path, pathLen: len([]rune(op.Path)),
-				})
-			}
-		}
+		items = append(items, docItem(doc))
+		items = append(items, operationItems(doc)...)
 	}
 	for _, a := range finderActions() {
 		items = append(items, findItem{kind: findAction, label: a.label, haystack: a.label, action: a.action})
+	}
+	return items
+}
+
+func docItem(doc DocumentGroup) findItem {
+	return findItem{
+		kind: findDoc, label: doc.Label, detail: doc.Path,
+		haystack: doc.Label, docPath: doc.Path,
+		opKey: OperationEntry{DocLabel: doc.Label, Operation: doc.Operations[0]}.Key(),
+	}
+}
+
+func operationItems(doc DocumentGroup) []findItem {
+	var items []findItem
+	for _, op := range doc.Operations {
+		entry := OperationEntry{DocLabel: doc.Label, DocPath: doc.Path, Operation: op}
+		method := strings.ToUpper(op.Method)
+		items = append(items, findItem{
+			kind: findOp, method: method, label: op.Path,
+			detail:   strings.TrimSpace(op.OperationID + " " + op.Summary),
+			haystack: strings.Join([]string{method, op.Path, op.OperationID, op.Summary, doc.Label}, " "),
+			opKey:    entry.Key(), docPath: doc.Path, pathLen: len([]rune(op.Path)),
+		})
+		items = append(items, caseItems(entry, method)...)
+	}
+	return items
+}
+
+func caseItems(entry OperationEntry, method string) []findItem {
+	op := entry.Operation
+	items := make([]findItem, 0, len(op.Examples))
+	for _, ex := range op.Examples {
+		items = append(items, findItem{
+			kind: findCase, method: method, label: op.Path + " · " + ex,
+			detail:   entry.DocLabel,
+			haystack: strings.Join([]string{method, op.Path, op.OperationID, op.Summary, entry.DocLabel, "case", ex}, " "),
+			opKey:    entry.Key(), caseName: ex, docPath: entry.DocPath, pathLen: len([]rune(op.Path)),
+		})
 	}
 	return items
 }
