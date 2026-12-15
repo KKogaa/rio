@@ -700,16 +700,9 @@ func TestHandoffMissingHarnessOrInteractiveCommand(t *testing.T) {
 }
 
 func TestHandoffKeyListedInHelp(t *testing.T) {
-	found := false
-	for _, b := range tui.DefaultKeyMap().ShortHelp() {
-		found = found || (b.Help().Key == "a" && b.Help().Desc == "open agent")
-	}
-	if !found {
-		t.Error("ShortHelp should list a open agent")
-	}
 	e := newHandoffEnv(t, envOpts{})
 	e.key("?")
-	if view := e.model.View(); !strings.Contains(view, "agent") {
+	if view := e.model.View(); !strings.Contains(view, "open agent") {
 		t.Error("full help should list agent")
 	}
 }

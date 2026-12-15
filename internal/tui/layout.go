@@ -54,7 +54,7 @@ func ComputeLayout(width, height int, fullHelp bool) Layout {
 func computeLayout(width, height int, fullHelp, hasStatus bool) Layout {
 	helpHeight := 1
 	if fullHelp {
-		helpHeight = 4
+		helpHeight = 5
 	}
 	headerHeight := 1
 	statusHeight := 0
