@@ -62,6 +62,11 @@ type Editor struct {
 	validationErr string
 	saving        bool
 
+	overrideKey    string
+	specOpts       openapi.ResolveOptions
+	specServer     string
+	resetRequested bool
+
 	entry            OperationEntry
 	targetLabel      string
 	caseNameInput    textinput.Model
@@ -88,7 +93,8 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 	server := newSingleInput("https://api.example.com", serverVal)
 
 	params := buildParamFields(entry.Operation, activeExample)
-	extraParams := newSingleInput("key=value, key2=value2 (optional)", "")
+	extraVal := applyParamOverrides(params, opts.Params)
+	extraParams := newSingleInput("key=value, key2=value2 (optional)", extraVal)
 
 	headersVal := initialHeadersValue(entry.Operation, activeExample, req.Headers, resolveErr == nil)
 	headers := newMultiInput("Header-Name: value", headersVal, 3)
@@ -98,6 +104,8 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 		bodyVal = formatAnyBody(req.Body)
 	}
 	body := newMultiInput(`{"key": "value"}`, bodyVal, 6)
+	body.MaxHeight = 0
+	body.ShowLineNumbers = true
 
 	ed := &Editor{
 		mode:             EditorModeCase,
@@ -175,7 +183,15 @@ func (e *Editor) Update(msg tea.Msg, saveFn func(*Editor) tea.Cmd) tea.Cmd {
 
 	switch keyMsg.String() {
 	case "ctrl+s":
-		return saveFn(e)
+		if e.mode == EditorModeNewOp {
+			return saveFn(e)
+		}
+		return nil
+	case "ctrl+w":
+		if e.mode == EditorModeCase {
+			return saveFn(e)
+		}
+		return nil
 	case "tab", "ctrl+n":
 		e.moveFocus(1)
 		return nil
@@ -243,17 +259,17 @@ func (e *Editor) HelpLine(styles Styles) string {
 	if e.mode == EditorModeNewOp {
 		return styles.HelpBar.Render("tab/↑/↓ next field • enter/ctrl+s save • esc discard • ctrl+c quit")
 	}
-	return styles.HelpBar.Render("tab/shift+tab fields • ctrl+s save case • esc discard • ctrl+c quit")
+	return styles.HelpBar.Render("tab fields • ctrl+s apply • ctrl+w save as case • ctrl+o $EDITOR • ctrl+r reset • esc cancel")
 }
 
 func (e *Editor) renderCaseBody(b *strings.Builder, innerWidth int, styles Styles) {
 	op := e.entry.Operation
-	title := fmt.Sprintf("Edit Case — %s %s → %s", strings.ToUpper(op.Method), op.Path, e.targetLabel)
+	title := fmt.Sprintf("Edit Request — %s %s → %s", strings.ToUpper(op.Method), op.Path, e.targetLabel)
 	b.WriteString(styles.PaneTitleFocus.Render(ansi.Truncate(title, innerWidth, "…")))
 	b.WriteString("\n\n")
 
 	idx := 0
-	writeFieldBlock(b, "Case Name *", e.focusIndex == idx, e.caseNameInput.View(), styles)
+	writeFieldBlock(b, "Case Name * (ctrl+w save as case only)", e.focusIndex == idx, e.caseNameInput.View(), styles)
 	idx++
 	writeFieldBlock(b, "Server URL *", e.focusIndex == idx, e.serverInput.View(), styles)
 	idx++
@@ -272,7 +288,7 @@ func (e *Editor) renderCaseBody(b *strings.Builder, innerWidth int, styles Style
 	idx++
 	writeFieldBlock(b, "Headers (Key: Value per line)", e.focusIndex == idx, e.headersInput.View(), styles)
 	idx++
-	writeFieldBlock(b, "Body", e.focusIndex == idx, e.bodyInput.View(), styles)
+	writeFieldBlock(b, e.bodyLabel(), e.focusIndex == idx, e.bodyInput.View(), styles)
 }
 
 func (e *Editor) renderNewOpBody(b *strings.Builder, innerWidth int, styles Styles) {
@@ -718,6 +734,24 @@ func buildParamFields(op openapi.Operation, activeExample string) []paramField {
 	return fields
 }
 
+func applyParamOverrides(fields []paramField, overrides map[string]string) string {
+	if len(overrides) == 0 {
+		return ""
+	}
+	rest := maps.Clone(overrides)
+	for i := range fields {
+		if val, ok := rest[fields[i].name]; ok {
+			fields[i].input.SetValue(val)
+			delete(rest, fields[i].name)
+		}
+	}
+	parts := make([]string, 0, len(rest))
+	for _, k := range slices.Sorted(maps.Keys(rest)) {
+		parts = append(parts, k+"="+rest[k])
+	}
+	return strings.Join(parts, ", ")
+}
+
 func resolveInitialParamValue(p openapi.Parameter, activeExample string) string {
 	if activeExample != "" {
 		if val, ok := p.NamedExamples[activeExample]; ok {
@@ -844,7 +878,7 @@ func parseBodyValue(raw string, headers map[string]string) (any, error) {
 	if contentType == "" || isJSONContentType(contentType) {
 		var parsed any
 		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
-			return nil, fmt.Errorf("invalid JSON body: %w", err)
+			return nil, validateJSONBody(raw)
 		}
 		return parsed, nil
 	}

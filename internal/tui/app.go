@@ -90,6 +90,8 @@ type Model struct {
 	statusIsErr      bool
 	handoffDeps      HandoffDeps
 	handoffFiles     *handoffTracker
+	overrides        map[string]requestOverride
+	externalEditor   ExternalEditorDeps
 }
 
 func NewModel() Model {
@@ -128,6 +130,8 @@ func NewModelWith(opts ...Option) Model {
 		sessionServers:   map[string]string{},
 		handoffDeps:      defaultHandoffDeps(),
 		handoffFiles:     &handoffTracker{},
+		overrides:        map[string]requestOverride{},
+		externalEditor:   defaultExternalEditorDeps(),
 	}
 
 	for _, opt := range opts {
@@ -253,6 +257,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case CaseSavedMsg:
 		return m.handleCaseSaved(msg)
+
+	case externalEditDoneMsg:
+		return m.handleExternalEditDone(msg)
 
 	case AgentHandoffResultMsg:
 		text, isErr := handoffStatus(msg.Harness, msg.Mode, msg.Err)
@@ -386,7 +393,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openServerPromptKey()
 
 	case key.Matches(msg, m.keys.Edit):
-		return m.openCaseEditor()
+		return m.openRequestEditor(false)
+
+	case key.Matches(msg, m.keys.EditBody):
+		return m.openRequestEditor(true)
 
 	case key.Matches(msg, m.keys.NewOp):
 		return m.openNewOpEditor()
@@ -643,7 +653,7 @@ func (m Model) View() string {
 	}
 
 	specsView := m.specList.View(m.focus == PaneSpecs, m.styles)
-	reqView := m.requestPane.View(m.focus == PaneRequest, "", m.styles)
+	reqView := m.requestPane.View(m.focus == PaneRequest, m.requestBadge(), m.styles)
 	respView := m.responsePane.View(m.focus == PaneResponse, m.responseBadge(), m.styles)
 
 	var body string
@@ -701,19 +711,6 @@ func (m Model) responseBadge() string {
 	return ""
 }
 
-func (m Model) openCaseEditor() (tea.Model, tea.Cmd) {
-	entry, ok := m.specList.Selected()
-	if !ok {
-		return m, nil
-	}
-	ed := NewCaseEditor(entry, m.resolveOptions(entry, m.activeExample(entry)), m.specsDir)
-	if m.layout.Width > 0 && m.layout.Height > 0 {
-		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
-	}
-	m.editor = ed
-	return m, textinput.Blink
-}
-
 func (m Model) openNewOpEditor() (tea.Model, tea.Cmd) {
 	ed := NewOperationEditor()
 	if m.layout.Width > 0 && m.layout.Height > 0 {
@@ -732,6 +729,10 @@ func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editor = nil
 		return m, nil
 	}
+	if next, cmd, handled := m.handleRequestEditorKey(msg); handled {
+		return next, cmd
+	}
+	m.editor.resetRequested = false
 	return m, m.editor.Update(msg, m.submitEditor)
 }
 

@@ -63,7 +63,11 @@ func (m Model) sessionServerFor(entry OperationEntry) string {
 }
 
 func (m Model) resolveOptions(entry OperationEntry, example string) openapi.ResolveOptions {
-	return openapi.ResolveOptions{Example: example, Server: m.sessionServerFor(entry)}
+	opts := m.specResolveOptions(entry, example)
+	if o, ok := m.overrideFor(entry, example); ok {
+		return o.applyTo(opts)
+	}
+	return opts
 }
 
 func (m Model) openServerPrompt(entry OperationEntry, sendAfter bool) (tea.Model, tea.Cmd) {

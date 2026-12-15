@@ -174,8 +174,8 @@ func TestEditCaseSavesToOwnedDocUpdatesListAndReexecutes(t *testing.T) {
 	m = clearTextArea(m, 80)
 	m = typeText(m, `{"name":"Nori","vip":true}`)
 
-	// Save with ctrl+s
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+	// Save with ctrl+w
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
 	if cmd == nil {
 		t.Fatalf("expected save cmd, got nil; view:\n%s", m.View())
 	}
@@ -266,7 +266,7 @@ func TestEditCaseOnUnownedContractWritesCompanionAndPreservesContractBytes(t *te
 	m = typeText(m, `{"name":"Kiwi","species":"bird"}`)
 
 	// Save
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
 	if cmd == nil {
 		t.Fatalf("expected save cmd, view:\n%s", m.View())
 	}
@@ -374,7 +374,7 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 				m = clearTextArea(m, 80)
 				return typeText(m, `{"broken":`)
 			},
-			wantErr:   "invalid JSON body",
+			wantErr:   "invalid JSON at",
 			wantDraft: "bad-json-case",
 		},
 		{
@@ -415,7 +415,7 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 			m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 			m = tc.mutate(m)
 
-			m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+			m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
 			if cmd != nil {
 				t.Fatalf("expected nil cmd on validation error, got non-nil cmd")
 			}
@@ -569,7 +569,7 @@ paths:
 	m = clearTextArea(m, 40)
 	m = typeText(m, "hello plain text body")
 
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
 	if cmd == nil {
 		t.Fatalf("expected plain text body to pass validation, view:\n%s", m.View())
 	}
