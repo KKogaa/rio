@@ -671,7 +671,7 @@ func (m Model) openCaseEditor() (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	ed := NewCaseEditor(entry, m.activeExample(entry), m.specsDir)
+	ed := NewCaseEditor(entry, m.resolveOptions(entry, m.activeExample(entry)), m.specsDir)
 	if m.layout.Width > 0 && m.layout.Height > 0 {
 		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
 	}
