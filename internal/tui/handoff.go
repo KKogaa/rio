@@ -17,6 +17,7 @@ import (
 	"github.com/KKogaa/rio/internal/agent"
 	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -100,6 +101,11 @@ type HandoffInput struct {
 	Example   string
 	Resolve   openapi.ResolveOptions
 	Result    *HandoffResult
+	// Request and RequestErr, when set, replace resolving Resolve.
+	Request    *core.Request
+	RequestErr error
+	// Scrub removes secret values from the whole context file.
+	Scrub *strings.Replacer
 }
 
 func BuildHandoffContext(in HandoffInput, now time.Time) HandoffContext {
@@ -142,7 +148,7 @@ func buildOperationContext(hc HandoffContext, in HandoffInput) HandoffContext {
 	hc.Operation = &op
 	hc.Example = in.Example
 
-	req, err := entry.Operation.Resolve(in.Resolve)
+	req, err := handoffResolve(in, entry)
 	if err != nil {
 		hc.ResolveError = err.Error()
 	} else {
@@ -163,9 +169,19 @@ func buildOperationContext(hc HandoffContext, in HandoffInput) HandoffContext {
 	case in.Result.Err != nil:
 		hc.Error = handoffError(in.Result.Err)
 	case in.Result.Response != nil:
-		hc.Response = handoffResponse(*in.Result.Response)
+		hc.Response = handoffResponse(scrubResponse(*in.Result.Response, in.Scrub))
 	}
 	return hc
+}
+
+func handoffResolve(in HandoffInput, entry OperationEntry) (core.Request, error) {
+	switch {
+	case in.RequestErr != nil:
+		return core.Request{}, in.RequestErr
+	case in.Request != nil:
+		return *in.Request, nil
+	}
+	return entry.Operation.Resolve(in.Resolve)
 }
 
 func handoffOperations(ops []openapi.Operation) []HandoffOperation {
@@ -244,14 +260,7 @@ func capString(s string) (any, bool) {
 }
 
 func isSensitiveHeader(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	switch lower {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie":
-		return true
-	}
-	return strings.Contains(lower, "key") ||
-		strings.Contains(lower, "token") ||
-		strings.Contains(lower, "secret")
+	return env.LooksSecret(name)
 }
 
 func redactRequestHeaders(headers map[string]string) map[string]string {
@@ -494,6 +503,9 @@ func prepareAgentHandoff(req handoffRequest) tea.Msg {
 	content, err := FormatHandoffContext(hc)
 	if err != nil {
 		return AgentHandoffResultMsg{Harness: hCfg.Name, Err: err}
+	}
+	if req.input.Scrub != nil {
+		content = req.input.Scrub.Replace(content)
 	}
 	ctxPath, err := writeHandoffContextFile(req.deps.RuntimeDir(), content)
 	if err != nil {

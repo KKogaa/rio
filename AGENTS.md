@@ -32,6 +32,7 @@ go vet ./...
 - `internal/tui/` — Bubble Tea TUI workbench (`Model`, `Run`) for browsing, editing, and running OpenAPI operations.
 - `internal/agent/` — pluggable AI coding agent harness types and `Runner` interface.
 - `internal/skills/` — embedded skill manager types and `Manager` interface.
+- `internal/env/` — named environments and pure `{{var}}` expansion of requests (values are stored in plain text in the local store; masking is display-only).
 - `internal/store/` — local SQLite store (`$XDG_DATA_HOME/rio/rio.db`) for TUI request edits and server overrides; an overlay, never written back to spec files.
 - `internal/config/` — user/project configuration (`Config`, `DefaultConfig`, `Load`).
 - `skills/` — embedded agent skill (`SKILL.md` and `references/spec-format.md`).

@@ -35,6 +35,8 @@ type Config struct {
 	SkillTargets      map[string]string       `json:"skill_targets,omitempty"`
 	AutoInstallSkills bool                    `json:"auto_install_skills"`
 	MCP               MCPConfig               `json:"mcp"`
+	// MinScrubbedSecretLen is the shortest secret removed from errors and agent context.
+	MinScrubbedSecretLen int `json:"min_scrubbed_secret_len"`
 }
 
 func DefaultConfig() Config {
@@ -46,6 +48,8 @@ func DefaultConfig() Config {
 		SkillTargets:      map[string]string{},
 		AutoInstallSkills: true,
 		MCP:               MCPConfig{MaxBodyBytes: 65536},
+
+		MinScrubbedSecretLen: 4,
 	}
 }
 
@@ -86,6 +90,9 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.MCP.MaxBodyBytes <= 0 {
 		cfg.MCP.MaxBodyBytes = DefaultConfig().MCP.MaxBodyBytes
+	}
+	if cfg.MinScrubbedSecretLen <= 0 {
+		cfg.MinScrubbedSecretLen = DefaultConfig().MinScrubbedSecretLen
 	}
 	if cfg.Harnesses == nil {
 		cfg.Harnesses = map[string]HarnessEntry{}
