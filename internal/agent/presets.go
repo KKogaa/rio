@@ -1,0 +1,125 @@
+package agent
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/KKogaa/rio/internal/config"
+)
+
+var builtinPresetOrder = []string{"claude", "copilot", "opencode", "codex", "agy"}
+
+var builtinPresetMap = map[string]HarnessConfig{
+	"claude": {
+		Name:    "claude",
+		Command: "claude",
+		Args:    []string{"-p", "{{prompt}}"},
+	},
+	"copilot": {
+		Name:    "copilot",
+		Command: "copilot",
+		Args:    []string{"-p", "{{prompt}}"},
+	},
+	"opencode": {
+		Name:    "opencode",
+		Command: "opencode",
+		Args:    []string{"run", "{{prompt}}"},
+	},
+	"codex": {
+		Name:    "codex",
+		Command: "codex",
+		Args:    []string{"exec", "{{prompt}}"},
+	},
+	"agy": {
+		Name:    "agy",
+		Command: "agy",
+		Args:    []string{"-p", "{{prompt}}"},
+	},
+}
+
+func BuiltinPresets() []HarnessConfig {
+	presets := make([]HarnessConfig, 0, len(builtinPresetOrder))
+	for _, name := range builtinPresetOrder {
+		presets = append(presets, cloneHarnessConfig(builtinPresetMap[name]))
+	}
+	return presets
+}
+
+func IsBuiltin(name string) bool {
+	_, ok := builtinPresetMap[name]
+	return ok
+}
+
+func ResolveHarnesses(cfg config.Config) []HarnessConfig {
+	merged := make(map[string]HarnessConfig, len(builtinPresetOrder)+len(cfg.Harnesses))
+	for _, name := range builtinPresetOrder {
+		merged[name] = cloneHarnessConfig(builtinPresetMap[name])
+	}
+
+	customNames := make([]string, 0, len(cfg.Harnesses))
+	for name, entry := range cfg.Harnesses {
+		if _, isBuiltin := merged[name]; !isBuiltin {
+			customNames = append(customNames, name)
+		}
+		merged[name] = applyHarnessEntry(merged[name], name, entry)
+	}
+	slices.Sort(customNames)
+
+	result := make([]HarnessConfig, 0, len(merged))
+	for _, name := range builtinPresetOrder {
+		result = append(result, merged[name])
+	}
+	for _, name := range customNames {
+		result = append(result, merged[name])
+	}
+	return result
+}
+
+func ActiveHarnessName(cfg config.Config) string {
+	if cfg.DefaultHarness != "" {
+		return cfg.DefaultHarness
+	}
+	return config.DefaultConfig().DefaultHarness
+}
+
+func ResolveHarness(cfg config.Config, name string) (HarnessConfig, error) {
+	target := name
+	if target == "" {
+		target = ActiveHarnessName(cfg)
+	}
+
+	for _, h := range ResolveHarnesses(cfg) {
+		if h.Name == target {
+			return h, nil
+		}
+	}
+
+	return HarnessConfig{}, &AgentError{
+		Kind:    ErrKindUnknownHarness,
+		Harness: target,
+		Message: fmt.Sprintf("unknown agent harness %q", target),
+	}
+}
+
+func applyHarnessEntry(base HarnessConfig, name string, entry config.HarnessEntry) HarnessConfig {
+	h := cloneHarnessConfig(base)
+	h.Name = name
+	if entry.Command != "" {
+		h.Command = entry.Command
+	}
+	if entry.Args != nil {
+		h.Args = slices.Clone(entry.Args)
+	}
+	if entry.Timeout > 0 {
+		h.Timeout = entry.Timeout
+	}
+	return h
+}
+
+func cloneHarnessConfig(h HarnessConfig) HarnessConfig {
+	cloned := h
+	if h.Args != nil {
+		cloned.Args = slices.Clone(h.Args)
+	}
+	return cloned
+}
