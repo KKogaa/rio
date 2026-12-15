@@ -8,10 +8,8 @@ import (
 	"github.com/KKogaa/rio/internal/env"
 )
 
-// Status is the outcome of a run or of one of its steps.
 type Status string
 
-// The statuses of a step; a run is only passed or failed.
 const (
 	StatusRunning Status = "running"
 	StatusPassed  Status = "passed"
@@ -19,10 +17,8 @@ const (
 	StatusSkipped Status = "skipped"
 )
 
-// ErrorKind says at which stage a step failed.
 type ErrorKind string
 
-// The stages a step can fail at.
 const (
 	ErrorLoad        ErrorKind = "load"
 	ErrorUnknownVars ErrorKind = "unknown_vars"
@@ -32,7 +28,6 @@ const (
 	ErrorExtract     ErrorKind = "extract"
 )
 
-// RunResult is the outcome of a run. It holds no secret values.
 type RunResult struct {
 	Workflow   string       `json:"workflow"`
 	Path       string       `json:"path"`
@@ -44,9 +39,7 @@ type RunResult struct {
 	Steps      []StepResult `json:"steps"`
 }
 
-// StepResult is the outcome of one step. It holds no secret values.
 type StepResult struct {
-	// Index is the position of the step, starting at 1.
 	Index      int                  `json:"index"`
 	Name       string               `json:"name"`
 	Project    string               `json:"project"`
@@ -63,15 +56,12 @@ type StepResult struct {
 	DurationMS int64                `json:"duration_ms"`
 }
 
-// CheckResult is one assertion on a response.
 type CheckResult struct {
 	Check   string `json:"check"`
 	Passed  bool   `json:"passed"`
 	Message string `json:"message,omitempty"`
 }
 
-// stepRecord is a step's outcome before scrubbing: a secret found by a later step
-// must also be removed from the earlier ones.
 type stepRecord struct {
 	result   StepResult
 	response *core.Response

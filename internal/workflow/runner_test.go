@@ -176,7 +176,6 @@ func (f fixture) project(t *testing.T, dir, name, doc string, vars ...env.Var) {
 	}
 }
 
-// parse reads a workflow whose AUTH and USERS stand for the project directories.
 func (f fixture) parse(t *testing.T, source string) workflow.Workflow {
 	t.Helper()
 	source = strings.NewReplacer("AUTH", f.auth, "USERS", f.users).Replace(source)
@@ -477,6 +476,25 @@ steps:
 	}
 	if result.Steps[1].ErrorKind != workflow.ErrorUnknownVars || result.Steps[1].Env != "" {
 		t.Errorf("none step = %+v", result.Steps[1])
+	}
+}
+
+func TestRunSendsGivenVarsLiterally(t *testing.T) {
+	f := newFixture(t)
+	w := f.parse(t, `
+name: literal
+steps:
+  - {name: create, project: USERS, operation: createUser, body: {name: "{{who}}"}, expect: {status: 201, body: [{path: $.id, equals: 1}]}}
+`)
+	given := map[string]string{"who": "plain {api_key}"}
+
+	step := f.runner().Run(context.Background(), w, workflow.RunOptions{Vars: given}).Steps[0]
+
+	if body := f.usersAPI.seen()[0].body; body != `{"name":"plain {api_key}"}` {
+		t.Errorf("body = %s", body)
+	}
+	if step.ErrorKind != workflow.ErrorAssertion || strings.Contains(step.Error, bigID) {
+		t.Errorf("an assertion error must not quote response values: %+v", step)
 	}
 }
 

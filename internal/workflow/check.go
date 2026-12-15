@@ -16,8 +16,6 @@ import (
 	"github.com/KKogaa/rio/internal/env"
 )
 
-// expectedValues expands the equals value of every body check, so that an unknown
-// variable is reported before the request is sent.
 func expectedValues(checks []BodyCheck, vars map[string]string, envName string) ([]BodyCheck, error) {
 	out := slices.Clone(checks)
 	var unknown []string
@@ -33,7 +31,6 @@ func expectedValues(checks []BodyCheck, vars map[string]string, envName string) 
 	return out, nil
 }
 
-// evaluate runs every check on the response. Messages never quote response values.
 func evaluate(status StatusExpect, body []BodyCheck, resp core.Response) []CheckResult {
 	out := []CheckResult{status.check(resp.StatusCode)}
 	for _, check := range body {
@@ -101,25 +98,22 @@ func sameJSON(want, got any) bool {
 	return errA == nil && errB == nil && a == b
 }
 
-// extracted is what a step copied from its response.
 type extracted struct {
 	values  map[string]string
 	secrets []env.Var
 }
 
-// extractAll copies every value or none.
 func extractAll(sources map[string]Extract, resp core.Response) (extracted, error) {
 	out := extracted{values: map[string]string{}}
-	body := preciseBody(resp)
+	body := decodeKeepingLargeNumbers(resp)
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		source := sources[name]
 		value, err := source.value(resp, body)
 		if err != nil {
 			return extracted{}, fmt.Errorf("extract %s: %w", name, err)
 		}
-		// The send pipeline would expand it, handing a server any variable it names.
-		if _, names := env.ExpandURL(value, nil); len(names) > 0 {
-			return extracted{}, fmt.Errorf("extract %s: the value holds a {{variable}} reference", name)
+		if err := rejectVarReferences(value); err != nil {
+			return extracted{}, fmt.Errorf("extract %s: %w", name, err)
 		}
 		out.values[name] = value
 		if source.Secret || env.LooksSecret(name) {
@@ -129,8 +123,16 @@ func extractAll(sources map[string]Extract, resp core.Response) (extracted, erro
 	return out, nil
 }
 
-// preciseBody keeps large numbers exact, which the decoded float64 body does not.
-func preciseBody(resp core.Response) any {
+// rejectVarReferences stops a server from having the send pipeline expand, and
+// so send back to it, any variable it names.
+func rejectVarReferences(value string) error {
+	if _, names := env.ExpandURL(value, nil); len(names) > 0 {
+		return errors.New("the value holds a {{variable}} reference")
+	}
+	return nil
+}
+
+func decodeKeepingLargeNumbers(resp core.Response) any {
 	if _, isText := resp.Body.(string); isText || resp.Body == nil {
 		return resp.Body
 	}
@@ -161,8 +163,7 @@ func (e Extract) value(resp core.Response, body any) (string, error) {
 	return Render(found), nil
 }
 
-// secretVars are the forms of an extracted secret to scrub. A server echoes the
-// value of a Set-Cookie header without its attributes.
+// A server echoes the value of a Set-Cookie header without its attributes.
 func (e Extract) secretVars(name, value string) []env.Var {
 	out := []env.Var{{Key: name, Value: value, Secret: true}}
 	header, _ := strings.CutPrefix(e.From, headerPrefix)

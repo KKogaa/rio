@@ -19,35 +19,26 @@ import (
 	"github.com/KKogaa/rio/internal/store"
 )
 
-// HostCheck refuses a URL a step is about to send to, or is redirected to.
 type HostCheck func(prepared cli.PreparedProjectSend, rawURL string) error
 
-// Runner executes workflows, one step after the other.
 type Runner struct {
-	Store   *store.Store
-	Timeout time.Duration
-	// Transport is the default one when nil.
-	Transport http.RoundTripper
-	// HostCheck guards every request; nil means no guard.
+	Store        *store.Store
+	Timeout      time.Duration
+	Transport    http.RoundTripper
 	HostCheck    HostCheck
 	MinSecretLen int
-	// OnStep receives a step when it starts running and again when it ends.
-	OnStep func(StepResult)
+	OnStep       func(StepResult)
 }
 
-// RunOptions are the caller's additions to a run.
 type RunOptions struct {
-	// Vars win over the workflow's own and over the environment.
 	Vars map[string]string
 }
 
-// run is the state carried from one step to the next.
 type run struct {
 	Runner
-	workflow  Workflow
-	vars      map[string]string
-	extracted map[string]string
-	// secretKeys are the extracted variables to mask.
+	workflow   Workflow
+	vars       map[string]string
+	extracted  map[string]string
 	secretKeys []string
 	secrets    []env.Var
 	records    []stepRecord
@@ -55,8 +46,6 @@ type run struct {
 	stopped    bool
 }
 
-// Run executes the steps of w. A failed step stops the run unless it says
-// otherwise; the steps after it are skipped.
 func (r Runner) Run(ctx context.Context, w Workflow, opts RunOptions) RunResult {
 	start := time.Now()
 	state := &run{Runner: r, workflow: w, vars: opts.Vars, secrets: varList(opts.Vars), extracted: map[string]string{}}
@@ -70,7 +59,6 @@ func (r Runner) Run(ctx context.Context, w Workflow, opts RunOptions) RunResult 
 	return out
 }
 
-// results scrubs every step with the secrets of the whole run.
 func (s *run) results() []StepResult {
 	scrub := s.scrubber()
 	steps := make([]StepResult, len(s.records))
@@ -80,7 +68,6 @@ func (s *run) results() []StepResult {
 	return steps
 }
 
-// varList lets the scrubber mask the given values whose names look secret.
 func varList(values map[string]string) []env.Var {
 	out := make([]env.Var, 0, len(values))
 	for key, value := range values {
@@ -97,15 +84,20 @@ func allVars(environments []env.Environment) []env.Var {
 	return out
 }
 
-// collectSecrets gathers the variables of every project before any output, so a
-// step's result is scrubbed of the secrets of the steps after it.
-func (s *run) collectSecrets(ctx context.Context) error {
-	for _, step := range s.workflow.Steps {
-		dir, err := s.workflow.ProjectDir(step)
-		if err != nil {
-			// The step itself reports it.
-			continue
+// resolvableProjectDirs leaves out the steps whose project is invalid, which
+// report it themselves when they run.
+func (w Workflow) resolvableProjectDirs() []string {
+	var dirs []string
+	for _, step := range w.Steps {
+		if dir, err := w.ProjectDir(step); err == nil {
+			dirs = append(dirs, dir)
 		}
+	}
+	return dirs
+}
+
+func (s *run) collectSecrets(ctx context.Context) error {
+	for _, dir := range s.workflow.resolvableProjectDirs() {
 		project, err := cli.LoadProject(ctx, s.Store, dir, "")
 		if err != nil {
 			return fmt.Errorf("read environments of %s: %w", dir, err)
@@ -156,7 +148,6 @@ func (s *run) execute(ctx context.Context, step Step, record *stepRecord) {
 	s.stopped = !step.ContinueOnFailure
 }
 
-// stepError is a failure with the stage it happened at.
 type stepError struct {
 	kind ErrorKind
 	err  error
@@ -166,8 +157,6 @@ func (e *stepError) Error() string { return e.err.Error() }
 
 func (e *stepError) Unwrap() error { return e.err }
 
-// errorKind reads the outermost stage, except that a refused host is reported as
-// such even when the transport returns it.
 func errorKind(err error) ErrorKind {
 	var refused *refusedError
 	if errors.As(err, &refused) {
@@ -271,7 +260,6 @@ func (s *run) prepare(ctx context.Context, step Step, record *stepRecord) (cli.P
 	return prepared, err
 }
 
-// overlay is what the step puts on top of the case and the saved edit.
 func (s Step) overlay() (openapi.ResolveOptions, error) {
 	out := openapi.ResolveOptions{Params: s.Params, Headers: s.Headers, Body: s.Body, HasBody: s.HasBody || s.Body != nil}
 	if _, isText := s.Body.(string); isText || s.Body == nil {
@@ -285,7 +273,6 @@ func (s Step) overlay() (openapi.ResolveOptions, error) {
 	return out, nil
 }
 
-// refusedError marks an error of the HostCheck.
 type refusedError struct{ err error }
 
 func (e *refusedError) Error() string { return e.err.Error() }
@@ -330,14 +317,11 @@ func (s *run) send(ctx context.Context, prepared cli.PreparedProjectSend, record
 	return resp, nil
 }
 
-// isInvalidRequest reports a request that failed before reaching the network.
 func isInvalidRequest(err error) bool {
 	var requestErr *core.RequestError
 	return errors.As(err, &requestErr) && requestErr.Kind == core.ErrKindInvalidRequest
 }
 
-// maskedRequestError names the masked URL instead of the one that was sent, as
-// scrubbing skips secrets too short to be replaced safely.
 func maskedRequestError(err error, maskedURL string) error {
 	var requestErr *core.RequestError
 	if !errors.As(err, &requestErr) {

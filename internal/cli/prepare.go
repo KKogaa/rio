@@ -25,26 +25,19 @@ type ProjectSendInput struct {
 	Env        string
 	SavedEdits bool
 	Overlay    openapi.ResolveOptions
-	// Templates win over the environment and may reference its variables and ExtraVars.
-	Templates map[string]string
-	// ExtraVars are taken literally and win over Templates and the environment.
-	ExtraVars map[string]string
-	// SecretKeys name the ExtraVars to mask whatever their names are.
+	Templates  map[string]string
+	ExtraVars  map[string]string
 	SecretKeys []string
 }
 
 // PreparedProjectSend is a request ready to send, holding real secret values.
 type PreparedProjectSend struct {
 	PreparedSend
-	// Echo is Request with secrets masked, for display.
-	Echo    core.Request
-	Env     string
-	Secrets []env.Var
-	// Vars are the values the request was expanded with.
-	Vars map[string]string
-	// EnvVars are the environment's own values, without what the caller added.
-	EnvVars map[string]string
-	// SavedServer is the server saved for the document, if any.
+	Echo        core.Request
+	Env         string
+	Secrets     []env.Var
+	Vars        map[string]string
+	EnvVars     map[string]string
 	SavedServer string
 }
 

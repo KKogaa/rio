@@ -102,8 +102,6 @@ func (p Project) Vars(masked bool) map[string]string {
 	return out
 }
 
-// withTemplates adds values that reference variables. One that cannot be expanded
-// leaves its name undefined, so a request using it reports it as unknown.
 func (p Project) withTemplates(templates, extra map[string]string, secretKeys []string) Project {
 	known, public := p.Vars(false), p.publicVars()
 	maps.Copy(known, extra)

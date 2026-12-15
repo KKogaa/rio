@@ -8,7 +8,6 @@ import (
 	"github.com/KKogaa/rio/internal/env"
 )
 
-// ScrubRequest hides secret values in a request summary.
 func ScrubRequest(req RequestSummary, scrub *strings.Replacer) RequestSummary {
 	req.URL = scrub.Replace(req.URL)
 	headers := make(map[string]string, len(req.Headers))
@@ -39,7 +38,6 @@ func scrubValue(v any, scrub *strings.Replacer) any {
 	}
 }
 
-// ScrubHeader hides secret values in header names and values.
 func ScrubHeader(in http.Header, scrub *strings.Replacer) http.Header {
 	out := make(http.Header, len(in))
 	for name, values := range in {
