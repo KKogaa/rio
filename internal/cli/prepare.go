@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/core"
 	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/KKogaa/rio/internal/store"
@@ -24,14 +25,27 @@ type ProjectSendInput struct {
 	Env        string
 	SavedEdits bool
 	Overlay    openapi.ResolveOptions
-	ExtraVars  map[string]string
+	// Templates win over the environment and may reference its variables and ExtraVars.
+	Templates map[string]string
+	// ExtraVars are taken literally and win over Templates and the environment.
+	ExtraVars map[string]string
+	// SecretKeys name the ExtraVars to mask whatever their names are.
+	SecretKeys []string
 }
 
 // PreparedProjectSend is a request ready to send, holding real secret values.
 type PreparedProjectSend struct {
 	PreparedSend
+	// Echo is Request with secrets masked, for display.
+	Echo    core.Request
 	Env     string
 	Secrets []env.Var
+	// Vars are the values the request was expanded with.
+	Vars map[string]string
+	// EnvVars are the environment's own values, without what the caller added.
+	EnvVars map[string]string
+	// SavedServer is the server saved for the document, if any.
+	SavedServer string
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
@@ -49,17 +63,22 @@ func PrepareProjectSend(ctx context.Context, st *store.Store, in ProjectSendInpu
 	if err != nil {
 		return PreparedProjectSend{}, err
 	}
-	project, err := loadSendProject(ctx, st, in)
+	environment, err := loadSendProject(ctx, st, in)
 	if err != nil {
 		return PreparedProjectSend{}, err
 	}
+	project := environment.withTemplates(in.Templates, in.ExtraVars, in.SecretKeys).withVars(in.ExtraVars, in.SecretKeys)
 	call := in.Overlay
 	call.Example = in.Case
 	built, err := project.Build(BuildInput{Document: relPath, Doc: doc, Operation: op, Call: call, SavedEdits: in.SavedEdits})
 	return PreparedProjectSend{
 		PreparedSend: PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: built.Send},
+		Echo:         built.Echo,
 		Env:          project.EnvName,
 		Secrets:      built.Secrets,
+		Vars:         project.Vars(false),
+		EnvVars:      environment.Vars(false),
+		SavedServer:  project.servers[relPath],
 	}, err
 }
 
@@ -75,7 +94,7 @@ func loadSendProject(ctx context.Context, st *store.Store, in ProjectSendInput) 
 	if in.Env == NoEnvironment {
 		project.EnvName, project.vars = "", nil
 	}
-	return project.withVars(in.ExtraVars), nil
+	return project, nil
 }
 
 func findDocument(ctx context.Context, dir, selector string) (string, error) {

@@ -1,9 +1,7 @@
 package mcp
 
 import (
-	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -36,51 +34,4 @@ func (s *service) rememberSecrets(secrets []env.Var) {
 
 func scrubError(err error, scrub *strings.Replacer) error {
 	return errors.New(scrub.Replace(err.Error()))
-}
-
-func scrubRequest(req cli.RequestSummary, scrub *strings.Replacer) cli.RequestSummary {
-	req.URL = scrub.Replace(req.URL)
-	headers := make(map[string]string, len(req.Headers))
-	for name, value := range req.Headers {
-		headers[name] = scrub.Replace(value)
-	}
-	req.Headers = headers
-	req.Body = scrubValue(req.Body, scrub)
-	return req
-}
-
-func scrubValue(v any, scrub *strings.Replacer) any {
-	if v == nil {
-		return nil
-	}
-	encoded, err := env.EncodeJSON(v)
-	if err != nil {
-		return nil
-	}
-	clean := scrub.Replace(encoded)
-	switch {
-	case clean == encoded:
-		return v
-	case json.Valid([]byte(clean)):
-		return json.RawMessage(clean)
-	default:
-		return clean
-	}
-}
-
-func scrubHeader(in http.Header, scrub *strings.Replacer) http.Header {
-	out := make(http.Header, len(in))
-	for name, values := range in {
-		clean := scrub.Replace(name)
-		out[clean] = append(out[clean], scrubAll(values, scrub)...)
-	}
-	return out
-}
-
-func scrubAll(values []string, scrub *strings.Replacer) []string {
-	out := make([]string, len(values))
-	for i, value := range values {
-		out[i] = scrub.Replace(value)
-	}
-	return out
 }

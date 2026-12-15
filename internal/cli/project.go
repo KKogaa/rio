@@ -102,10 +102,46 @@ func (p Project) Vars(masked bool) map[string]string {
 	return out
 }
 
-func (p Project) withVars(extra map[string]string) Project {
+// withTemplates adds values that reference variables. One that cannot be expanded
+// leaves its name undefined, so a request using it reports it as unknown.
+func (p Project) withTemplates(templates, extra map[string]string, secretKeys []string) Project {
+	known, public := p.Vars(false), p.publicVars()
+	maps.Copy(known, extra)
+	maps.Copy(public, extra)
+	for _, key := range secretKeys {
+		delete(public, key)
+	}
+	expanded := map[string]string{}
+	var secrets, unresolved []string
+	for key, template := range templates {
+		value, unknown := env.Expand(template, known)
+		if len(unknown) > 0 {
+			unresolved = append(unresolved, key)
+			continue
+		}
+		expanded[key] = value
+		if _, hidden := env.Expand(template, public); len(hidden) > 0 {
+			secrets = append(secrets, key)
+		}
+	}
+	p.vars = slices.DeleteFunc(slices.Clone(p.vars), func(v env.Var) bool { return slices.Contains(unresolved, v.Key) })
+	return p.withVars(expanded, secrets)
+}
+
+func (p Project) publicVars() map[string]string {
+	out := p.Vars(false)
+	for _, v := range p.vars {
+		if v.Masked() {
+			delete(out, v.Key)
+		}
+	}
+	return out
+}
+
+func (p Project) withVars(extra map[string]string, secretKeys []string) Project {
 	vars := slices.Clone(p.vars)
 	for key, value := range extra {
-		secret := slices.ContainsFunc(p.vars, func(v env.Var) bool { return v.Key == key && v.Masked() })
+		secret := slices.Contains(secretKeys, key) || slices.ContainsFunc(p.vars, func(v env.Var) bool { return v.Key == key && v.Masked() })
 		vars = append(vars, env.Var{Key: key, Value: value, Secret: secret})
 	}
 	p.vars = vars
