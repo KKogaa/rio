@@ -69,7 +69,7 @@ func ComputeLayout(width, height int, fullHelp bool) Layout {
 
 	if width >= SideBySideMinWidth {
 		layout.Mode = LayoutSideBySide
-		specsWidth := clamp(width/4, 22, 32)
+		specsWidth := clamp(width/4, 24, 38)
 		remaining := width - specsWidth
 		reqWidth := remaining / 2
 		respWidth := remaining - reqWidth

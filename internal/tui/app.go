@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -17,14 +19,6 @@ import (
 )
 
 type Option func(*Model)
-
-func WithStore(store core.Store) Option {
-	return func(m *Model) {
-		if store != nil {
-			m.store = store
-		}
-	}
-}
 
 func WithExecutor(executor core.Executor) Option {
 	return func(m *Model) {
@@ -58,26 +52,28 @@ type specResult struct {
 }
 
 type Model struct {
-	store        core.Store
-	executor     core.Executor
-	specsDir     string
-	timeout      time.Duration
-	specList     SpecList
-	requestPane  DetailPane
-	responsePane DetailPane
-	focus        FocusPane
-	layout       Layout
-	keys         KeyMap
-	help         help.Model
-	spinner      spinner.Model
-	styles       Styles
-	loadingSpecs bool
-	inFlight     bool
-	runID        uint64
-	activeKey    string
-	cancelRun    context.CancelFunc
-	results      map[string]specResult
-	quitting     bool
+	executor         core.Executor
+	specsDir         string
+	timeout          time.Duration
+	specList         SpecList
+	requestPane      DetailPane
+	responsePane     DetailPane
+	focus            FocusPane
+	layout           Layout
+	keys             KeyMap
+	help             help.Model
+	spinner          spinner.Model
+	styles           Styles
+	loadingSpecs     bool
+	inFlight         bool
+	runID            uint64
+	activeKey        string
+	activeMethod     string
+	activeURL        string
+	cancelRun        context.CancelFunc
+	selectedExamples map[string]string
+	results          map[string]specResult
+	quitting         bool
 }
 
 func NewModel() Model {
@@ -88,7 +84,6 @@ func NewModel() Model {
 		}
 	}
 	return NewModelWith(
-		WithStore(core.NewFileStore()),
 		WithExecutor(core.NewHTTPExecutor(cfg.Timeout)),
 		WithSpecsDir(cfg.SpecsDir),
 		WithTimeout(cfg.Timeout),
@@ -101,16 +96,17 @@ func NewModelWith(opts ...Option) Model {
 	sp.Spinner = spinner.MiniDot
 
 	m := Model{
-		specsDir:     cfg.SpecsDir,
-		timeout:      cfg.Timeout,
-		requestPane:  NewDetailPane("2 Request"),
-		responsePane: NewDetailPane("3 Response"),
-		focus:        PaneSpecs,
-		keys:         DefaultKeyMap(),
-		help:         help.New(),
-		spinner:      sp,
-		styles:       DefaultStyles(),
-		results:      map[string]specResult{},
+		specsDir:         cfg.SpecsDir,
+		timeout:          cfg.Timeout,
+		requestPane:      NewDetailPane("2 Request"),
+		responsePane:     NewDetailPane("3 Response"),
+		focus:            PaneSpecs,
+		keys:             DefaultKeyMap(),
+		help:             help.New(),
+		spinner:          sp,
+		styles:           DefaultStyles(),
+		selectedExamples: map[string]string{},
+		results:          map[string]specResult{},
 	}
 
 	for _, opt := range opts {
@@ -119,9 +115,6 @@ func NewModelWith(opts ...Option) Model {
 		}
 	}
 
-	if m.store == nil {
-		m.store = core.NewFileStore()
-	}
 	if m.executor == nil {
 		m.executor = core.NewHTTPExecutor(m.timeout)
 	}
@@ -135,20 +128,30 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) ReloadSpecsCmd(selectSpecName string) tea.Cmd {
-	store := m.store
 	dir := m.specsDir
+	timeout := m.timeout
 	return func() tea.Msg {
-		specs, err := store.List(dir)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		docs, err := loadDocuments(ctx, dir)
 		return SpecsLoadedMsg{
-			Specs:          specs,
+			Documents:      docs,
 			Err:            err,
 			SelectSpecName: selectSpecName,
 		}
 	}
 }
 
-func (m Model) SelectedSpec() (core.Spec, bool) {
+func (m Model) SelectedOperation() (OperationEntry, bool) {
 	return m.specList.Selected()
+}
+
+func (m Model) SelectedExample() string {
+	entry, ok := m.specList.Selected()
+	if !ok {
+		return ""
+	}
+	return m.activeExample(entry)
 }
 
 func (m Model) Focus() FocusPane {
@@ -186,7 +189,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.specList.SetError(msg.Err)
 		} else {
-			m.specList.SetSpecs(msg.Specs, msg.SelectSpecName)
+			m.specList.SetDocuments(msg.Documents, msg.SelectSpecName)
 		}
 		m.syncSelectedContent(true)
 		return m, nil
@@ -265,6 +268,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = PaneResponse
 		return m, nil
 
+	case key.Matches(msg, m.keys.PrevExample):
+		if m.cycleExample(-1) {
+			m.syncSelectedContent(true)
+		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.NextExample):
+		if m.cycleExample(1) {
+			m.syncSelectedContent(true)
+		}
+		return m, nil
+
 	case key.Matches(msg, m.keys.Help):
 		m.help.ShowAll = !m.help.ShowAll
 		if m.layout.Width > 0 && m.layout.Height > 0 {
@@ -320,17 +335,29 @@ func (m Model) handleSpecsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) triggerSend() (tea.Model, tea.Cmd) {
-	spec, ok := m.specList.Selected()
+	entry, ok := m.specList.Selected()
 	if !ok {
+		return m, nil
+	}
+
+	example := m.activeExample(entry)
+	rKey := resultKey(entry, example)
+	req, err := entry.Operation.Resolve(openapi.ResolveOptions{Example: example})
+	if err != nil {
+		m.cancelActiveRun()
+		m.results[rKey] = specResult{err: err}
+		m.syncSelectedContent(false)
+		m.syncResponseContent(true)
 		return m, nil
 	}
 
 	m.cancelActiveRun()
 	m.runID++
 	runID := m.runID
-	sKey := specKey(spec)
 	m.inFlight = true
-	m.activeKey = sKey
+	m.activeKey = rKey
+	m.activeMethod = req.Method
+	m.activeURL = req.URL
 
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	m.cancelRun = cancel
@@ -339,19 +366,49 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 	executor := m.executor
 	execCmd := func() tea.Msg {
 		defer cancel()
-		resp, err := executor.Execute(ctx, spec.Request)
-		if err != nil && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
-			return RequestCancelledMsg{RunID: runID, SpecKey: sKey}
+		resp, execErr := executor.Execute(ctx, req)
+		if execErr != nil && (errors.Is(execErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
+			return RequestCancelledMsg{RunID: runID, SpecKey: rKey}
 		}
 		return RequestCompletedMsg{
 			RunID:    runID,
-			SpecKey:  sKey,
+			SpecKey:  rKey,
 			Response: resp,
-			Err:      err,
+			Err:      execErr,
 		}
 	}
 
 	return m, tea.Batch(m.spinner.Tick, execCmd)
+}
+
+func (m *Model) cycleExample(delta int) bool {
+	entry, ok := m.specList.Selected()
+	if !ok || len(entry.Operation.Examples) <= 1 {
+		return false
+	}
+	examples := entry.Operation.Examples
+	idx := slices.Index(examples, m.activeExample(entry))
+	if idx < 0 {
+		idx = 0
+	}
+	nextIdx := (idx + delta + len(examples)) % len(examples)
+	m.selectedExamples[entry.Key()] = examples[nextIdx]
+	return true
+}
+
+func (m Model) activeExample(entry OperationEntry) string {
+	examples := entry.Operation.Examples
+	if len(examples) == 0 {
+		return ""
+	}
+	if chosen, ok := m.selectedExamples[entry.Key()]; ok && slices.Contains(examples, chosen) {
+		return chosen
+	}
+	return examples[0]
+}
+
+func resultKey(entry OperationEntry, example string) string {
+	return entry.Key() + "\x00" + example
 }
 
 func (m *Model) cancelActiveRun() {
@@ -367,6 +424,8 @@ func (m *Model) cancelActiveRun() {
 func (m *Model) clearInFlight() {
 	m.inFlight = false
 	m.activeKey = ""
+	m.activeMethod = ""
+	m.activeURL = ""
 	m.cancelRun = nil
 }
 
@@ -383,10 +442,10 @@ func (m *Model) applyLayout(width, height int) {
 }
 
 func (m *Model) syncSelectedContent(resetScroll bool) {
-	spec, ok := m.specList.Selected()
+	entry, ok := m.specList.Selected()
 	if !ok {
-		m.requestPane.SetContent(m.styles.EmptyState.Render("Select a spec to inspect its request payload."))
-		m.responsePane.SetContent(m.styles.EmptyState.Render("Press enter or r on a spec to send a request."))
+		m.requestPane.SetContent(m.styles.EmptyState.Render("Select an operation to inspect its request payload."))
+		m.responsePane.SetContent(m.styles.EmptyState.Render("Press enter or r on an operation to send a request."))
 		if resetScroll {
 			m.requestPane.ScrollTop()
 			m.responsePane.ScrollTop()
@@ -394,7 +453,9 @@ func (m *Model) syncSelectedContent(resetScroll bool) {
 		return
 	}
 
-	m.requestPane.SetContent(FormatRequest(spec, m.requestPane.InnerWidth(), m.styles))
+	example := m.activeExample(entry)
+	req, resolveErr := entry.Operation.Resolve(openapi.ResolveOptions{Example: example})
+	m.requestPane.SetContent(FormatOperationRequest(entry, example, req, resolveErr, m.requestPane.InnerWidth(), m.styles))
 	if resetScroll {
 		m.requestPane.ScrollTop()
 	}
@@ -402,18 +463,19 @@ func (m *Model) syncSelectedContent(resetScroll bool) {
 }
 
 func (m *Model) syncResponseContent(resetScroll bool) {
-	spec, ok := m.specList.Selected()
+	entry, ok := m.specList.Selected()
 	if !ok {
-		m.responsePane.SetContent(m.styles.EmptyState.Render("Press enter or r on a spec to send a request."))
+		m.responsePane.SetContent(m.styles.EmptyState.Render("Press enter or r on an operation to send a request."))
 		if resetScroll {
 			m.responsePane.ScrollTop()
 		}
 		return
 	}
 
-	sKey := specKey(spec)
-	if m.inFlight && m.activeKey == sKey {
-		loading := fmt.Sprintf("%s Sending %s %s...\n\nPress esc to cancel.", m.spinner.View(), strings.ToUpper(spec.Request.Method), spec.Request.URL)
+	example := m.activeExample(entry)
+	rKey := resultKey(entry, example)
+	if m.inFlight && m.activeKey == rKey {
+		loading := fmt.Sprintf("%s Sending %s %s...\n\nPress esc to cancel.", m.spinner.View(), strings.ToUpper(m.activeMethod), m.activeURL)
 		m.responsePane.SetContent(wrapBlock(loading, m.responsePane.InnerWidth()))
 		if resetScroll {
 			m.responsePane.ScrollTop()
@@ -421,7 +483,7 @@ func (m *Model) syncResponseContent(resetScroll bool) {
 		return
 	}
 
-	res, exists := m.results[sKey]
+	res, exists := m.results[rKey]
 	if !exists {
 		m.responsePane.SetContent(m.styles.EmptyState.Render("No response yet.\nPress enter or r to send this request."))
 		if resetScroll {
@@ -449,7 +511,7 @@ func (m Model) View() string {
 		return ""
 	}
 	if m.layout.Width == 0 || m.layout.Height == 0 {
-		return "rio — interactive HTTP client\n\nLoading specs...\n"
+		return "rio — interactive HTTP client\n\nLoading operations...\n"
 	}
 	if m.layout.Mode == LayoutTooSmall {
 		return fmt.Sprintf(
@@ -480,21 +542,21 @@ func (m Model) renderHeader() string {
 	if m.inFlight {
 		meta = fmt.Sprintf("%s  %s sending...", m.specsDir, m.spinner.View())
 	} else if m.loadingSpecs {
-		meta = fmt.Sprintf("%s  loading specs...", m.specsDir)
+		meta = fmt.Sprintf("%s  loading operations...", m.specsDir)
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, title, m.styles.HeaderMeta.Render(meta))
 }
 
 func (m Model) responseBadge() string {
-	spec, ok := m.specList.Selected()
+	entry, ok := m.specList.Selected()
 	if !ok {
 		return ""
 	}
-	sKey := specKey(spec)
-	if m.inFlight && m.activeKey == sKey {
+	rKey := resultKey(entry, m.activeExample(entry))
+	if m.inFlight && m.activeKey == rKey {
 		return m.spinner.View() + " sending"
 	}
-	res, exists := m.results[sKey]
+	res, exists := m.results[rKey]
 	if !exists {
 		return ""
 	}
