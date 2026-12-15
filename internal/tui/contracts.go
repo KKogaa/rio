@@ -101,6 +101,7 @@ func (d *registryContractDetector) Detect(ctx context.Context, source, target, h
 }
 
 type contractsView struct {
+	progress   string
 	source     contractSource
 	phase      contractsPhase
 	urlValue   string
@@ -188,6 +189,7 @@ func (v *contractsView) Cancel() {
 		v.opID++
 	}
 	v.cancelOp = nil
+	v.progress = ""
 	v.phase = phaseIdle
 }
 
@@ -376,6 +378,8 @@ func (m Model) handleContractsMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case GenerateCancelledMsg:
 		m.contractsView.applyGenerateCancelled(msg)
 		return m, nil
+	case GenerateProgressMsg:
+		return m.handleGenerateProgress(msg)
 	}
 	return m, nil
 }
@@ -656,6 +660,10 @@ func (v contractsView) renderBanner(innerWidth int, spinnerView string, styles S
 		return ansi.Truncate(styles.KeyLabel.Render(msg), innerWidth, "…")
 	case phaseGenerating:
 		count := len(v.SelectedEndpoints())
+		if v.progress != "" {
+			msg := fmt.Sprintf("%s %s: %s (esc to cancel)", spinnerView, v.ActiveHarness(), v.progress)
+			return ansi.Truncate(styles.KeyLabel.Render(msg), innerWidth, "…")
+		}
 		msg := fmt.Sprintf("%s Generating test cases for %d endpoint(s) via %s... (esc to cancel)", spinnerView, count, v.ActiveHarness())
 		return ansi.Truncate(styles.KeyLabel.Render(msg), innerWidth, "…")
 	}

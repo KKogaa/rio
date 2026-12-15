@@ -14,6 +14,10 @@ type HarnessEntry struct {
 	Args    []string      `json:"args,omitempty"`
 	Timeout time.Duration `json:"timeout,omitempty"`
 	MCPArgs []string      `json:"mcp_args,omitempty"`
+
+	StreamFormat string   `json:"stream_format,omitempty"`
+	StreamArgs   []string `json:"stream_args,omitempty"`
+	ResumeArgs   []string `json:"resume_args,omitempty"`
 }
 
 type MCPConfig struct {

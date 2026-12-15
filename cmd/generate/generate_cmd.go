@@ -77,7 +77,7 @@ func NewCommand(opts Options) *cobra.Command {
 				ctx = context.Background()
 			}
 
-			runner, err := resolveAgentRunner(opts, strings.TrimSpace(agentFlag), workDir)
+			runner, err := resolveAgentRunner(opts, strings.TrimSpace(agentFlag), workDir, cmd.ErrOrStderr())
 			if err != nil {
 				return classifyError(jsonOutput, err)
 			}
@@ -197,7 +197,7 @@ func resolveInput(
 	return effectiveSource, workDir, nil
 }
 
-func resolveAgentRunner(opts Options, agentName, workDir string) (agent.Runner, error) {
+func resolveAgentRunner(opts Options, agentName, workDir string, progress io.Writer) (agent.Runner, error) {
 	if opts.AgentRunner != nil && agentName == "" {
 		return opts.AgentRunner, nil
 	}
@@ -217,6 +217,7 @@ func resolveAgentRunner(opts Options, agentName, workDir string) (agent.Runner, 
 		WorkDir:  workDir,
 		LookPath: opts.LookPath,
 		ExecFunc: opts.ExecFunc,
+		OnEvent:  cli.AgentProgress(progress),
 	}), nil
 }
 

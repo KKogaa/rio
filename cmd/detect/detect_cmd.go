@@ -62,7 +62,7 @@ func NewCommand(opts Options) *cobra.Command {
 			registry := opts.Registry
 			if registry == nil {
 				registry = contracts.NewDefaultRegistry()
-				registry.Register(contracts.SourceCode, buildSourceAgentDetector(opts, strings.TrimSpace(agentFlag)))
+				registry.Register(contracts.SourceCode, buildSourceAgentDetector(opts, strings.TrimSpace(agentFlag), cmd.ErrOrStderr()))
 			}
 
 			ctx := cmd.Context()
@@ -172,7 +172,7 @@ func resolveDetectInput(
 	return effectiveSource, target, nil, nil
 }
 
-func buildSourceAgentDetector(opts Options, agentName string) *contracts.SourceAgentDetector {
+func buildSourceAgentDetector(opts Options, agentName string, progress io.Writer) *contracts.SourceAgentDetector {
 	if opts.AgentRunner != nil && agentName == "" {
 		return contracts.NewSourceAgentDetector(opts.AgentRunner)
 	}
@@ -193,6 +193,7 @@ func buildSourceAgentDetector(opts Options, agentName string) *contracts.SourceA
 			WorkDir:  targetDir,
 			LookPath: opts.LookPath,
 			ExecFunc: opts.ExecFunc,
+			OnEvent:  cli.AgentProgress(progress),
 		}), nil
 	})
 }

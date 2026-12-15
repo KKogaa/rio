@@ -8,6 +8,7 @@ import (
 const (
 	placeholderPrompt  = "{{prompt}}"
 	placeholderWorkdir = "{{workdir}}"
+	placeholderSession = "{{session}}"
 )
 
 type RenderedCommand struct {
@@ -17,7 +18,17 @@ type RenderedCommand struct {
 	UseStdin bool
 }
 
+type templateVars struct {
+	Prompt  string
+	Workdir string
+	Session string
+}
+
 func RenderCommand(cfg HarnessConfig, prompt, workdir string) (RenderedCommand, error) {
+	return renderArgs(cfg, cfg.Args, templateVars{Prompt: prompt, Workdir: workdir})
+}
+
+func renderArgs(cfg HarnessConfig, argv []string, vars templateVars) (RenderedCommand, error) {
 	command := strings.TrimSpace(cfg.Command)
 	if command == "" {
 		return RenderedCommand{}, &AgentError{
@@ -28,13 +39,14 @@ func RenderCommand(cfg HarnessConfig, prompt, workdir string) (RenderedCommand, 
 	}
 
 	replacer := strings.NewReplacer(
-		placeholderPrompt, prompt,
-		placeholderWorkdir, workdir,
+		placeholderPrompt, vars.Prompt,
+		placeholderWorkdir, vars.Workdir,
+		placeholderSession, vars.Session,
 	)
 
-	args := make([]string, len(cfg.Args))
+	args := make([]string, len(argv))
 	promptInArgs := false
-	for i, arg := range cfg.Args {
+	for i, arg := range argv {
 		if strings.Contains(arg, placeholderPrompt) {
 			promptInArgs = true
 		}
@@ -45,8 +57,8 @@ func RenderCommand(cfg HarnessConfig, prompt, workdir string) (RenderedCommand, 
 		Binary: command,
 		Args:   args,
 	}
-	if !promptInArgs && prompt != "" {
-		rendered.Stdin = prompt
+	if !promptInArgs && vars.Prompt != "" {
+		rendered.Stdin = vars.Prompt
 		rendered.UseStdin = true
 	}
 	return rendered, nil

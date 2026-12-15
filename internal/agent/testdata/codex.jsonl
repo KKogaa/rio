@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"thread-codex"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"thinking"}}
+{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a.go\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"i2","type":"command_execution","command":"false","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i2","type":"command_execution","command":"false","aggregated_output":"","exit_code":1,"status":"failed"}}
+{"type":"item.completed","item":{"id":"i3","type":"file_change","changes":[{"path":"x.go","kind":"update"}],"status":"completed"}}
+{broken
+{"type":"item.completed","item":{"id":"i4","type":"agent_message","text":"{\"ok\":true}"}}
+{"type":"turn.completed","usage":{}}

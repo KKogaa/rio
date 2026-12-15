@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -14,7 +15,11 @@ const (
 	ErrKindExecutionFailed ErrorKind = "execution_failed"
 	ErrKindTimeout         ErrorKind = "timeout"
 	ErrKindCanceled        ErrorKind = "canceled"
+
+	ErrKindSessionsUnsupported ErrorKind = "sessions_unsupported"
 )
+
+var ErrSessionsUnsupported = errors.New("sessions not supported")
 
 const maxStderrSnippetLen = 512
 

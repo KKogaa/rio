@@ -34,6 +34,7 @@ type RunnerOptions struct {
 	WorkDir  string
 	LookPath LookPathFunc
 	ExecFunc ExecFunc
+	OnEvent  func(Event)
 }
 
 type ExecRunner struct {
@@ -41,6 +42,9 @@ type ExecRunner struct {
 	workDir  string
 	lookPath LookPathFunc
 	execFunc ExecFunc
+	onEvent  func(Event)
+
+	lineSource lineSource
 }
 
 var _ Runner = (*ExecRunner)(nil)
@@ -51,14 +55,20 @@ func NewExecRunner(harness HarnessConfig, opts RunnerOptions) *ExecRunner {
 		lookPath = exec.LookPath
 	}
 	execFunc := opts.ExecFunc
+	source := lineSource(streamExec)
 	if execFunc == nil {
 		execFunc = defaultExec
+	} else {
+		source = replaySource(execFunc)
 	}
 	return &ExecRunner{
 		harness:  cloneHarnessConfig(harness),
 		workDir:  opts.WorkDir,
 		lookPath: lookPath,
 		execFunc: execFunc,
+		onEvent:  opts.OnEvent,
+
+		lineSource: source,
 	}
 }
 
@@ -77,6 +87,10 @@ func (r *ExecRunner) RunInDir(ctx context.Context, prompt, workdir string) (RunR
 		}
 	}
 
+	if r.onEvent != nil {
+		return r.runStreaming(ctx, prompt, workdir)
+	}
+
 	rendered, err := RenderCommand(r.harness, prompt, workdir)
 	if err != nil {
 		return RunResult{ExitCode: -1}, err
@@ -84,13 +98,7 @@ func (r *ExecRunner) RunInDir(ctx context.Context, prompt, workdir string) (RunR
 
 	binaryPath, err := r.lookPath(rendered.Binary)
 	if err != nil {
-		return RunResult{ExitCode: -1}, &AgentError{
-			Kind:    ErrKindBinaryNotFound,
-			Harness: r.harness.Name,
-			Binary:  rendered.Binary,
-			Message: fmt.Sprintf("agent harness %q binary %q not found on PATH", r.harness.Name, rendered.Binary),
-			Err:     err,
-		}
+		return RunResult{ExitCode: -1}, r.binaryNotFound(rendered.Binary, err)
 	}
 
 	runCtx := ctx
@@ -118,6 +126,17 @@ func (r *ExecRunner) RunInDir(ctx context.Context, prompt, workdir string) (RunR
 		return result, classifyExecError(runCtx, r.harness, rendered.Binary, out, execErr)
 	}
 	return result, nil
+}
+
+func (r *ExecRunner) runStreaming(ctx context.Context, prompt, workdir string) (RunResult, error) {
+	s, err := r.start(ctx, r.streamArgv(), templateVars{Prompt: prompt, Workdir: workdir})
+	if err != nil {
+		return RunResult{ExitCode: -1}, err
+	}
+	for ev := range s.Events() {
+		r.onEvent(ev)
+	}
+	return s.Wait()
 }
 
 func defaultExec(ctx context.Context, spec CommandSpec) (CommandOutput, error) {

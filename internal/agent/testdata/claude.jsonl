@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"sess-claude"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Looking around"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}
+not json at all
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a.go\nb.go","is_error":false}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"boom"}],"is_error":true}]}}
+{"type":"mystery","x":1}
+{"type":"result","subtype":"success","is_error":false,"result":"{\"ok\":true}","session_id":"sess-claude"}
