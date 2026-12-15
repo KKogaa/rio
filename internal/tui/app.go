@@ -535,7 +535,7 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 			RunID:    runID,
 			SpecKey:  rKey,
 			Response: resp,
-			Err:      maskError(execErr, mask),
+			Err:      env.ScrubError(execErr, mask),
 		}
 	}
 

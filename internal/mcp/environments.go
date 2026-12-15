@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 
+	"github.com/KKogaa/rio/internal/cli"
 	"github.com/KKogaa/rio/internal/env"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,16 +27,16 @@ type ListEnvironmentsOutput struct {
 }
 
 func (s *service) listEnvironments(ctx context.Context, _ *sdk.CallToolRequest, _ ListEnvironmentsInput) (*sdk.CallToolResult, ListEnvironmentsOutput, error) {
-	sess, err := s.readStore(ctx)
+	project, err := s.loadProject(ctx, "")
 	if err != nil {
 		return nil, ListEnvironmentsOutput{}, err
 	}
-	scrub := s.scrubber(sess, nil)
+	scrub := s.scrubber(project, nil)
 	out := ListEnvironmentsOutput{Environments: []EnvironmentSummary{}}
-	for _, e := range sess.envs {
+	for _, e := range project.Envs {
 		out.Environments = append(out.Environments, EnvironmentSummary{
 			Name:      e.Name,
-			Active:    e.Name == sess.active,
+			Active:    e.Name == project.Active,
 			Variables: summarizeVars(e.Vars, scrub.Replace),
 		})
 	}
@@ -45,7 +46,7 @@ func (s *service) listEnvironments(ctx context.Context, _ *sdk.CallToolRequest, 
 func summarizeVars(vars []env.Var, scrub func(string) string) []VariableSummary {
 	out := []VariableSummary{}
 	for _, v := range vars {
-		value := maskedValue
+		value := cli.MaskedValue
 		if !v.Masked() {
 			value = scrub(v.Value)
 		}

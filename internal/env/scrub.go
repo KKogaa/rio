@@ -1,7 +1,9 @@
 package env
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/url"
 	"slices"
@@ -46,6 +48,23 @@ func ScrubResponse(resp core.Response, scrub *strings.Replacer) core.Response {
 		resp.Body, resp.RawBody = nil, clean
 	}
 	return resp
+}
+
+// ScrubError hides secret values that transport errors repeat, such as the URL.
+func ScrubError(err error, scrub *strings.Replacer) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var reqErr *core.RequestError
+	if !errors.As(err, &reqErr) {
+		return errors.New(scrub.Replace(err.Error()))
+	}
+	clean := *reqErr
+	clean.URL = scrub.Replace(reqErr.URL)
+	if reqErr.Err != nil {
+		clean.Err = errors.New(scrub.Replace(reqErr.Err.Error()))
+	}
+	return &clean
 }
 
 func addSecretForms(forms map[string]string, v Var, minLen int, replacement func(string) string) {
