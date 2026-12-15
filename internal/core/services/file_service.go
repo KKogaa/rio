@@ -1,120 +1,41 @@
 package services
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
-	"path/filepath"
-
+	"github.com/KKogaa/rio/internal/core"
 	"github.com/KKogaa/rio/internal/core/entities"
-	"github.com/tidwall/pretty"
 )
 
-type FileService struct{}
+type FileService struct {
+	store core.Store
+}
 
 func NewFileService() *FileService {
-	return &FileService{}
+	return &FileService{store: core.NewFileStore()}
 }
 
-func (f *FileService) GetRequestFromFile(filepath string) (entities.Request, error) {
-	file, err := os.Open(filepath)
-	defer file.Close()
-	if err != nil {
-		return entities.Request{}, err
-	}
-
-	fileContents, err := io.ReadAll(file)
-	if err != nil {
-		return entities.Request{}, err
-	}
-
-	var request entities.Request
-	err = json.Unmarshal(fileContents, &request)
-	if err != nil {
-		return entities.Request{}, err
-	}
-
-	return request, nil
+func (f *FileService) GetRequestFromFile(path string) (entities.Request, error) {
+	return f.store.Load(path)
 }
 
-func (f *FileService) CreateRequestFile(filename string, name string,
-	method string, url string) (string, error) {
-	filename = filepath.Clean(filename)
-	if filepath.Ext(filename) == "" {
-		filename += ".json"
-	}
+func (f *FileService) CreateRequestFile(filename string, name string, method string, url string) (string, error) {
 	req := entities.Request{
 		Name:    name,
 		Method:  method,
-		Body:    map[string]interface{}{},
+		Body:    map[string]any{},
 		Headers: map[string]string{},
-		Url:     url,
+		URL:     url,
 	}
-
-	file, err := os.Create(filename)
-	defer file.Close()
-	if err != nil {
-		return filename, err
-	}
-
-	jsonData, err := json.Marshal(req)
-	if err != nil {
-		return filename, err
-	}
-
-	prettyJsonData := pretty.Pretty(jsonData)
-	_, err = file.Write(prettyJsonData)
-	if err != nil {
-		return filename, err
-	}
-
-	return file.Name(), nil
+	return f.store.Save(filename, req)
 }
 
 func (f *FileService) SearchCwd() ([]entities.Spec, error) {
-	files, err := os.ReadDir(".")
-	if err != nil {
-		return []entities.Spec{}, err
-	}
-
-	list := []entities.Spec{}
-	for _, file := range files {
-		filename := file.Name()
-		if filepath.Ext(filename) != ".json" {
-			continue
-		}
-
-		request, err := f.GetRequestFromFile(filename)
-		if err != nil {
-			return list, err
-		}
-		newSpec, err := entities.CreateSpec(request, filename)
-		if err != nil {
-			return list, err
-		}
-		list = append(list, newSpec)
-	}
-	return list, err
+	return f.store.List(".")
 }
 
 func (f *FileService) SearchForSpec(name string) (entities.Request, error) {
-	// iterate overt the current working directory and find all the json files
-	files, err := os.ReadDir(".")
+	spec, err := f.store.FindByName(".", name)
 	if err != nil {
 		return entities.Request{}, err
 	}
-
-	for _, file := range files {
-		if filepath.Ext(file.Name()) != ".json" {
-			continue
-		}
-
-		request, err := f.GetRequestFromFile(file.Name())
-		if err == nil && request.Name == name {
-			return request, nil
-		}
-	}
-
-	return entities.Request{}, errors.New("request name not found")
+	return spec.Request, nil
 }

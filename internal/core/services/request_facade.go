@@ -9,21 +9,15 @@ type RequestFacade struct {
 	requestService *RequestService
 }
 
-func NewRequestFacade(fileService *FileService,
-	requestService *RequestService) *RequestFacade {
-
+func NewRequestFacade(fileService *FileService, requestService *RequestService) *RequestFacade {
 	return &RequestFacade{
 		fileService:    fileService,
 		requestService: requestService,
 	}
 }
 
-// obtain the current file directory and file the file definition
-// if not find the file definition based on the file path
-// make the spec have an alias
-// TODO: future handle chaining requests
-func (r *RequestFacade) Send(filename string) (entities.Request, entities.Response, error) {
-	request, err := r.fileService.SearchForSpec(filename)
+func (r *RequestFacade) Send(name string) (entities.Request, entities.Response, error) {
+	request, err := r.fileService.SearchForSpec(name)
 	if err != nil {
 		return entities.Request{}, entities.Response{}, err
 	}
@@ -36,8 +30,8 @@ func (r *RequestFacade) Send(filename string) (entities.Request, entities.Respon
 	return request, response, nil
 }
 
-func (r *RequestFacade) SendByPath(filepath string) (entities.Request, entities.Response, error) {
-	request, err := r.fileService.GetRequestFromFile(filepath)
+func (r *RequestFacade) SendByPath(path string) (entities.Request, entities.Response, error) {
+	request, err := r.fileService.GetRequestFromFile(path)
 	if err != nil {
 		return entities.Request{}, entities.Response{}, err
 	}
