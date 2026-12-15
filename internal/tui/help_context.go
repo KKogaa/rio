@@ -28,8 +28,8 @@ func (m Model) workbenchHelp() bindingSet {
 	k := m.keys
 	full := [][]key.Binding{
 		{k.Find, k.Move, k.Pages, k.NextPane, k.FocusPanes},
-		{k.Send, k.Edit, k.EditBody, k.Server, k.CaseNav, k.Cancel},
-		{k.Agent, k.Agents},
+		{k.Send, k.Edit, k.Server, k.CaseNav, k.Cancel},
+		{k.Agent, k.Agents, k.EditBody},
 		{k.NewOp, k.Contracts, k.Reload, k.Help, k.Quit},
 	}
 	if m.focus == PaneSpecs {
