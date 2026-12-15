@@ -33,7 +33,7 @@ func expectedValues(checks []BodyCheck, vars map[string]string, envName string) 
 
 func evaluate(status StatusExpect, body []BodyCheck, resp core.Response) []CheckResult {
 	out := []CheckResult{status.check(resp.StatusCode)}
-	exact := decodeKeepingLargeNumbers(resp)
+	exact := normalizeNumbers(decodeKeepingLargeNumbers(resp))
 	for _, check := range body {
 		out = append(out, check.check(exact))
 	}
@@ -143,7 +143,7 @@ func decodeKeepingLargeNumbers(resp core.Response) any {
 	if err := decoder.Decode(&body); err != nil {
 		return resp.Body
 	}
-	return normalizeNumbers(body)
+	return body
 }
 
 // normalizeNumbers writes integers as received and other numbers as float64 does,

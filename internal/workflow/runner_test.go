@@ -538,6 +538,26 @@ steps:
 	}
 }
 
+func TestRunExtractsDecimalsAsReceived(t *testing.T) {
+	f := newFixture(t)
+	const decimal = "12345678901234567.89"
+	f.usersAPI.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":`+decimal+`}`)
+	})
+	w := f.parse(t, `
+name: decimals
+steps:
+  - {name: create, project: USERS, operation: createUser, extract: {total: $.id}}
+`)
+
+	result := f.runner().Run(context.Background(), w, workflow.RunOptions{})
+
+	if got := result.Steps[0].Extracted["total"]; got != decimal {
+		t.Errorf("extracted = %q, result = %+v", got, result)
+	}
+}
+
 func TestRunHostCheck(t *testing.T) {
 	refuse := errors.New("host refused")
 	cases := []struct {
