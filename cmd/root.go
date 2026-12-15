@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/KKogaa/rio/cmd/completion"
 	"github.com/KKogaa/rio/cmd/create"
 	"github.com/KKogaa/rio/cmd/list"
 	"github.com/KKogaa/rio/cmd/send"
@@ -30,6 +31,7 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root.AddCommand(send.SendCmd)
 	root.AddCommand(create.CreateCmd)
 	root.AddCommand(list.ListCmd)
+	root.AddCommand(completion.CompletionCmd)
 
 	return root
 }
