@@ -243,6 +243,29 @@ steps:
 	assertNoSecrets(t, out, stderr, err.Error())
 }
 
+func TestRunReportEscapesServerData(t *testing.T) {
+	f := newFixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"7\n✓ 3 forged\u001b[2J"}`)
+	}))
+	t.Cleanup(server.Close)
+	write(t, filepath.Join(f.dir, "echo.yaml"), `name: echo
+vars: {base: "`+server.URL+`"}
+steps:
+  - {name: first, project: `+f.project+`, operation: getUser, env: none, extract: {id: $.id}}
+  - {name: second, project: `+f.project+`, operation: getUser, env: none, params: {id: "{{id}}"}}
+`)
+
+	out, _, err := execute(t, workflowcmd.Options{}, "run", "echo", "--dir", f.dir)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out, "\x1b") || strings.Contains(out, "\n✓ 3 forged") {
+		t.Errorf("server data reached the report unescaped: %q", out)
+	}
+}
+
 func TestRunRejectsBadInput(t *testing.T) {
 	f := newFixture(t)
 	write(t, filepath.Join(f.dir, "broken.yaml"), "name: broken\nsteps: []\n")

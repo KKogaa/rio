@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -55,7 +56,7 @@ func (c *command) run(cmd *cobra.Command, nameOrPath string, rawVars []string) e
 	if err != nil {
 		return err
 	}
-	result, err := c.execute(cmd.Context(), cfg, w, engine.RunOptions{Vars: vars})
+	result, err := c.execute(cmd, cfg, w, engine.RunOptions{Vars: vars})
 	if err != nil {
 		return c.fail(cli.ErrKindIO, err)
 	}
@@ -103,7 +104,8 @@ func (c *command) load(ctx context.Context, dir, nameOrPath string) (engine.Work
 }
 
 // execute runs w against the local store. Like "rio send", it has no host guard.
-func (c *command) execute(ctx context.Context, cfg config.Config, w engine.Workflow, opts engine.RunOptions) (result engine.RunResult, err error) {
+func (c *command) execute(cmd *cobra.Command, cfg config.Config, w engine.Workflow, opts engine.RunOptions) (engine.RunResult, error) {
+	ctx := cmd.Context()
 	path, err := store.DefaultPath()
 	if err != nil {
 		return engine.RunResult{}, fmt.Errorf("locate the local store: %w", err)
@@ -112,9 +114,10 @@ func (c *command) execute(ctx context.Context, cfg config.Config, w engine.Workf
 	if err != nil {
 		return engine.RunResult{}, fmt.Errorf("open the local store: %w", err)
 	}
+	// The requests are already sent by then, so the result still has to be printed.
 	defer func() {
-		if closeErr := st.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close the local store: %w", closeErr))
+		if err := st.Close(); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: close the local store: %v\n", err)
 		}
 	}()
 	runner := engine.Runner{
@@ -160,7 +163,9 @@ func stepLines(step engine.StepResult) string {
 	}
 	line := fmt.Sprintf("%s %d %s  %s  %s  %dms\n", mark, step.Index, step.Name, requestLine(step), code, step.DurationMS)
 	if step.Error != "" {
-		line += "    " + strings.ReplaceAll(step.Error, "\n", "\n    ") + "\n"
+		for _, message := range strings.Split(step.Error, "\n") {
+			line += "    " + printable(message) + "\n"
+		}
 	}
 	return line
 }
@@ -174,5 +179,16 @@ func requestLine(step engine.StepResult) string {
 	if err != nil {
 		return step.Operation
 	}
-	return step.Request.Method + " " + parsed.Path
+	return step.Request.Method + " " + printable(parsed.Path)
+}
+
+// printable keeps server data from adding lines or terminal control sequences to
+// the report.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
 }
