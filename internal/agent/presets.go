@@ -14,6 +14,7 @@ var builtinPresetMap = map[string]HarnessConfig{
 		Name:    "claude",
 		Command: "claude",
 		Args:    []string{"-p", "{{prompt}}"},
+		MCPArgs: []string{"--mcp-config", "{{mcp_config}}", "--allowedTools", "mcp__rio__*"},
 	},
 	"copilot": {
 		Name:    "copilot",
@@ -113,6 +114,9 @@ func applyHarnessEntry(base HarnessConfig, name string, entry config.HarnessEntr
 	if entry.Timeout > 0 {
 		h.Timeout = entry.Timeout
 	}
+	if entry.MCPArgs != nil {
+		h.MCPArgs = slices.Clone(entry.MCPArgs)
+	}
 	return h
 }
 
@@ -120,6 +124,9 @@ func cloneHarnessConfig(h HarnessConfig) HarnessConfig {
 	cloned := h
 	if h.Args != nil {
 		cloned.Args = slices.Clone(h.Args)
+	}
+	if h.MCPArgs != nil {
+		cloned.MCPArgs = slices.Clone(h.MCPArgs)
 	}
 	return cloned
 }

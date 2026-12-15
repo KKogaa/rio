@@ -10,6 +10,7 @@ type HarnessConfig struct {
 	Command string        `json:"command"`
 	Args    []string      `json:"args,omitempty"`
 	Timeout time.Duration `json:"timeout,omitempty"`
+	MCPArgs []string      `json:"mcp_args,omitempty"`
 }
 
 type RunResult struct {
