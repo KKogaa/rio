@@ -347,6 +347,11 @@ func TestGenerateValidationErrorsLeaveDocumentUntouched(t *testing.T) {
 			wantSubstr: "not valid XML",
 		},
 		{
+			name:       "plain text rejected for XML content type",
+			output:     `[{"operation":"createUser","name":"plain-xml","headers":{"Content-Type":"application/xml"},"body":"not xml at all"}]`,
+			wantSubstr: "not valid XML",
+		},
+		{
 			name:       "partial batch with one invalid case rejects all",
 			output:     `[{"operation":"healthCheck","name":"good"},{"operation":"unknownOp","name":"bad"}]`,
 			wantSubstr: "unknown operation",
@@ -417,5 +422,47 @@ func TestGenerateRefusesNonOwnedOutputFile(t *testing.T) {
 	}
 	if !bytes.Equal(afterBytes, originalBytes) {
 		t.Fatalf("non-owned contract file bytes were modified")
+	}
+}
+
+func TestGeneratePreservesNonJSONEndpointContentType(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "xml.rio.yaml")
+	runner := &fakeRunner{
+		result: agent.RunResult{
+			ExitCode: 0,
+			Output:   `[{"operation":"submitOrder","name":"valid-xml","body":"<order><id>1</id></order>"}]`,
+		},
+	}
+
+	svc := NewService(runner)
+	result, err := svc.Generate(context.Background(), GenerateRequest{
+		Endpoints: []contracts.Endpoint{
+			{
+				Method:      "POST",
+				Path:        "/orders",
+				OperationID: "submitOrder",
+				Headers:     map[string]string{"Content-Type": "application/xml"},
+			},
+		},
+		BaseURL:    "http://127.0.0.1:8080",
+		OutputPath: outPath,
+	})
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	doc, err := openapi.Load(context.Background(), result.Document)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	req, err := doc.Resolve("submitOrder", openapi.ResolveOptions{Example: "valid-xml"})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if req.Headers["Content-Type"] != "application/xml" {
+		t.Fatalf("Content-Type = %q, want application/xml", req.Headers["Content-Type"])
+	}
+	if req.Body != "<order><id>1</id></order>" {
+		t.Fatalf("Body = %#v, want <order><id>1</id></order>", req.Body)
 	}
 }

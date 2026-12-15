@@ -1,11 +1,9 @@
 package generator
 
 import (
-	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"io"
 	"maps"
 	"mime"
 	"net/url"
@@ -131,9 +129,16 @@ func validateCase(index int, item rawGeneratedCase, idx operationIndex) (Generat
 
 	issues = append(issues, validateRequiredParams(prefix, target, params, headers)...)
 
-	body, bodyErr := validateAndNormalizeBody(item.Body, resolveContentType(headers, target.contentType))
+	contentType := resolveContentType(headers, target.contentType)
+	body, bodyErr := validateAndNormalizeBody(item.Body, contentType)
 	if bodyErr != nil {
 		issues = append(issues, fmt.Sprintf("%s (%s): %v", prefix, name, bodyErr))
+	}
+	if body != nil && contentType != "" && !hasHeaderValue(headers, "Content-Type") {
+		if headers == nil {
+			headers = make(map[string]string, 1)
+		}
+		headers["Content-Type"] = contentType
 	}
 
 	if len(issues) > 0 {
@@ -252,16 +257,11 @@ func validateXMLBody(body any) (any, error) {
 	if strings.TrimSpace(rawStr) == "" {
 		return nil, fmt.Errorf("XML body must not be empty")
 	}
-	dec := xml.NewDecoder(bytes.NewBufferString(rawStr))
-	for {
-		_, err := dec.Token()
-		if err == io.EOF {
-			return rawStr, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("body is not valid XML: %w", err)
-		}
+	var root any
+	if err := xml.Unmarshal([]byte(rawStr), &root); err != nil {
+		return nil, fmt.Errorf("body is not valid XML: %w", err)
 	}
+	return rawStr, nil
 }
 
 func validateFormBody(body any) (any, error) {
@@ -424,22 +424,20 @@ func normalizeStringMap(raw map[string]string) map[string]string {
 }
 
 func extractPathPlaceholders(opPath string) []string {
+	parts := strings.Split(opPath, "{")
+	if len(parts) <= 1 {
+		return nil
+	}
 	var names []string
-	rest := opPath
-	for {
-		open := strings.IndexByte(rest, '{')
-		if open < 0 {
-			break
-		}
-		closeIdx := strings.IndexByte(rest[open+1:], '}')
+	for _, part := range parts[1:] {
+		closeIdx := strings.IndexByte(part, '}')
 		if closeIdx < 0 {
-			break
+			continue
 		}
-		name := strings.TrimSpace(rest[open+1 : open+1+closeIdx])
+		name := strings.TrimSpace(part[:closeIdx])
 		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
-		rest = rest[open+1+closeIdx+1:]
 	}
 	return names
 }

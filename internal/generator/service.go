@@ -450,12 +450,14 @@ func chooseCaseName(desired string, overwrite bool, existing, batchUsed map[stri
 	if !batchUsed[desired] && (overwrite || !existing[desired]) {
 		return desired
 	}
-	for suffix := 2; ; suffix++ {
+	maxSuffix := len(existing) + len(batchUsed) + 2
+	for suffix := 2; suffix <= maxSuffix; suffix++ {
 		candidate := fmt.Sprintf("%s-%d", desired, suffix)
 		if !batchUsed[candidate] && (overwrite || !existing[candidate]) {
 			return candidate
 		}
 	}
+	return fmt.Sprintf("%s-%d", desired, maxSuffix+1)
 }
 
 func ensureExampleCarrier(params, headers map[string]string, body any) map[string]string {
