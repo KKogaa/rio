@@ -9,6 +9,7 @@ type KeyMap struct {
 	PageDown      key.Binding
 	Send          key.Binding
 	Edit          key.Binding
+	EditBody      key.Binding
 	Server        key.Binding
 	NewOp         key.Binding
 	Agent         key.Binding
@@ -58,6 +59,10 @@ func DefaultKeyMap() KeyMap {
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
 			key.WithHelp("e", "edit request"),
+		),
+		EditBody: key.NewBinding(
+			key.WithKeys("b"),
+			key.WithHelp("b", "edit body"),
 		),
 		Server: key.NewBinding(
 			key.WithKeys("s"),

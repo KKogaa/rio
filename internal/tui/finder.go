@@ -69,6 +69,7 @@ func finderActions() []finderAction {
 	return []finderAction{
 		{"detect contracts (c)", "contracts"},
 		{"new operation (n)", "new"},
+		{"edit request body (b)", "body"},
 		{"reload documents (R)", "reload"},
 		{"set server URL (s)", "server"},
 		{"open agent (a)", "agent"},
@@ -242,6 +243,8 @@ func (m Model) runFinderAction(action string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "new":
 		return m.openNewOpEditor()
+	case "body":
+		return m.openRequestEditor(true)
 	case "reload":
 		m.loadingSpecs = true
 		return m, m.ReloadSpecsCmd("")
