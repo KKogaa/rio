@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KKogaa/rio/cmd/send"
 	"github.com/KKogaa/rio/internal/cli"
 )
 
