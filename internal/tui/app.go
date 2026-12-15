@@ -11,6 +11,7 @@ import (
 	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/core"
 	"github.com/KKogaa/rio/internal/openapi"
+	"github.com/KKogaa/rio/internal/store"
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -89,7 +90,9 @@ type Model struct {
 	statusIsErr      bool
 	handoffDeps      HandoffDeps
 	handoffFiles     *handoffTracker
-	overrides        map[string]requestOverride
+	overrides        map[string]store.Override
+	store            *store.Store
+	unsaved          bool
 	externalEditor   ExternalEditorDeps
 	agents           []AgentSession
 	agentList        *agentList
@@ -132,7 +135,7 @@ func NewModelWith(opts ...Option) Model {
 		sessionServers:   map[string]string{},
 		handoffDeps:      defaultHandoffDeps(),
 		handoffFiles:     &handoffTracker{},
-		overrides:        map[string]requestOverride{},
+		overrides:        map[string]store.Override{},
 		externalEditor:   defaultExternalEditorDeps(),
 	}
 
@@ -158,7 +161,7 @@ func NewModelWith(opts ...Option) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return m.ReloadSpecsCmd("")
+	return tea.Batch(m.ReloadSpecsCmd(""), m.loadStoreCmd())
 }
 
 func (m Model) ReloadSpecsCmd(selectSpecName string) tea.Cmd {
@@ -255,6 +258,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clearInFlight()
 		m.results[msg.SpecKey] = specResult{cancelled: true}
 		m.syncResponseContent(true)
+		return m, nil
+
+	case storeLoadedMsg:
+		return m.handleStoreLoaded(msg)
+
+	case storeFailedMsg:
+		m.setStatus("could not save edit: "+msg.err.Error(), true)
 		return m, nil
 
 	case CaseSavedMsg:
@@ -471,7 +481,7 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 	rKey := resultKey(entry, example)
 	req, err := entry.Operation.Resolve(m.resolveOptions(entry, example))
 	var missingServer *openapi.MissingServerURLError
-	if errors.As(err, &missingServer) && m.sessionServers[entry.DocPath] == "" {
+	if errors.As(err, &missingServer) && m.sessionServers[entry.DocLabel] == "" {
 		return m.openServerPrompt(entry, true)
 	}
 	if err != nil {
@@ -539,7 +549,11 @@ func (m Model) activeExample(entry OperationEntry) string {
 }
 
 func resultKey(entry OperationEntry, example string) string {
-	return entry.Key() + "\x00" + example
+	return overrideKey(entry.Key(), example)
+}
+
+func overrideKey(opKey, example string) string {
+	return opKey + "\x00" + example
 }
 
 func (m *Model) cancelActiveRun() {
@@ -703,12 +717,15 @@ func (m Model) renderHeader() string {
 		meta = fmt.Sprintf("%s  loading operations...", m.specsDir)
 	}
 	if entry, ok := m.specList.Selected(); ok {
-		if srv := m.sessionServers[entry.DocPath]; srv != "" {
+		if srv := m.sessionServers[entry.DocLabel]; srv != "" {
 			meta += "  server override: " + srv
 		}
 	}
 	if len(m.agents) > 0 {
 		meta += fmt.Sprintf("  agents %d", len(m.agents))
+	}
+	if m.unsaved {
+		meta += "  edits not saved"
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, title, m.styles.HeaderMeta.Render(meta))
 }
@@ -797,10 +814,10 @@ func (m Model) handleCaseSaved(msg CaseSavedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.editor = nil
-	delete(m.overrides, msg.OperationKey+"\x00"+msg.CaseName)
+	delete(m.overrides, overrideKey(msg.OperationKey, msg.CaseName))
 	m.selectedExamples[msg.OperationKey] = msg.CaseName
 	m.loadingSpecs = true
-	return m, m.ReloadSpecsCmd(msg.OperationKey)
+	return m, tea.Batch(m.ReloadSpecsCmd(msg.OperationKey), m.deleteOverrideCmd(msg.OperationKey, msg.CaseName))
 }
 
 func (m Model) handleOperationAdded(msg OperationAddedMsg) (tea.Model, tea.Cmd) {
@@ -833,7 +850,12 @@ func Run(opts ...tea.ProgramOption) error {
 	programOpts = append(programOpts, tea.WithAltScreen(), tea.WithReportFocus())
 	programOpts = append(programOpts, opts...)
 
+	path, pathErr := store.DefaultPath()
+	st, openErr := store.OpenOrMemory(context.Background(), path)
+	defer func() { _ = st.Close() }()
+
 	model := NewModel()
+	WithStore(st, errors.Join(pathErr, openErr))(&model)
 	defer model.Cleanup()
 	p := tea.NewProgram(model, programOpts...)
 	if _, err := p.Run(); err != nil {

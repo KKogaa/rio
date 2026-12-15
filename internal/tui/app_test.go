@@ -163,6 +163,7 @@ func TestModelIgnoresOtherKeys(t *testing.T) {
 
 func TestRunExitsCleanlyOnQ(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	var out bytes.Buffer
 	in := bytes.NewBufferString("q")
