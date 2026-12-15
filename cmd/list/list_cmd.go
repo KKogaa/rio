@@ -1,17 +1,17 @@
 package list
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/KKogaa/rio/internal/cli"
-	"github.com/KKogaa/rio/internal/core"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
 type Options struct {
-	Store   core.Store
 	WorkDir string
 }
 
@@ -22,7 +22,7 @@ func NewCommand(opts Options) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:           "list",
-		Short:         "Lists all the rio specs in the working directory for use with the send cmd",
+		Short:         "List OpenAPI operations in the working directory",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -35,35 +35,48 @@ func NewCommand(opts Options) *cobra.Command {
 				}
 			}
 
-			specs, err := cli.DiscoverSpecs(dir, opts.Store)
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+
+			ops, err := cli.DiscoverOperations(ctx, dir)
 			if err != nil {
 				return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
 			}
 
-			summaries := make([]cli.SpecSummary, 0, len(specs))
-			for _, spec := range specs {
-				summaries = append(summaries, cli.NewSpecSummary(spec))
-			}
-
 			out := cmd.OutOrStdout()
 			if jsonOutput {
-				if err := cli.WriteJSON(out, summaries); err != nil {
+				if err := cli.WriteJSON(out, ops); err != nil {
 					return cli.NewCommandError(true, cli.ErrKindIO, err.Error(), err)
 				}
 				return nil
 			}
 
 			green := cli.NewColor(cli.IsTTY(out), color.FgGreen)
-			fmt.Fprintln(out, green.Sprint("List of specs in cwd:"))
-			for _, summary := range summaries {
-				line := fmt.Sprintf("%-20s %-30s %-6s %-35s %s",
-					summary.Name, summary.Path, summary.Method, summary.URL, summary.Hash)
-				fmt.Fprintln(out, green.Sprint(line))
+			fmt.Fprintln(out, green.Sprint("Operations:"))
+			for _, op := range ops {
+				fmt.Fprintln(out, green.Sprint(formatOperationLine(op)))
 			}
 			return nil
 		},
 	}
 
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output specs as JSON")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output operations as JSON")
 	return cmd
+}
+
+func formatOperationLine(op cli.OperationSummary) string {
+	opID := op.OperationID
+	if opID == "" {
+		opID = "-"
+	}
+	line := fmt.Sprintf("%-30s %-20s %-6s %-30s", op.Document, opID, op.Method, op.Path)
+	if op.Summary != "" {
+		line += " " + op.Summary
+	}
+	if len(op.Examples) > 0 {
+		line += " [examples: " + strings.Join(op.Examples, ", ") + "]"
+	}
+	return strings.TrimRight(line, " ")
 }

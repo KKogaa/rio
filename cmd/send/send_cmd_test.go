@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,30 +21,91 @@ import (
 	"github.com/KKogaa/rio/internal/core"
 )
 
-func TestSendJSONByNameFlagPositionalNameAndPath(t *testing.T) {
+func openAPIDocWithServer(serverURL string) string {
+	return fmt.Sprintf(`openapi: 3.0.3
+info:
+  title: Users API
+  version: "1.0"
+servers:
+  - url: %s
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      summary: Get user by id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          examples:
+            ada:
+              value: "42"
+            grace:
+              value: "99"
+        - name: expand
+          in: query
+          example: profile
+        - name: X-Trace
+          in: header
+          example: trace-1
+      responses:
+        "200":
+          description: OK
+  /users:
+    post:
+      operationId: createUser
+      summary: Create user
+      requestBody:
+        content:
+          application/json:
+            examples:
+              ada:
+                value:
+                  name: Ada
+                  role: admin
+              grace:
+                value:
+                  name: Grace
+                  role: engineer
+      responses:
+        "201":
+          description: Created
+  /missing-param/{slug}:
+    get:
+      operationId: getBySlug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+      responses:
+        "200":
+          description: OK
+`, serverURL)
+}
+
+func TestSendByOperationIDAndMethodPathJSON(t *testing.T) {
+	var lastPath, lastQuery, lastHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST, got %s", r.Method)
-		}
+		lastPath = r.URL.Path
+		lastQuery = r.URL.RawQuery
+		lastHeader = r.Header.Get("X-Trace")
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Test", "ok")
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":42,"created":true}`))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":42,"name":"Ada"}`))
 	}))
 	defer srv.Close()
 
 	dir := t.TempDir()
-	specRel := filepath.Join("nested", "create_user.json")
-	specContent := fmt.Sprintf(`{"name":"Create User","method":"POST","url":%q,"headers":{"Content-Type":"application/json"},"body":{"name":"Ada"}}`, srv.URL)
-	writeFile(t, filepath.Join(dir, specRel), specContent)
+	docRel := filepath.Join("api", "users.yaml")
+	writeFile(t, filepath.Join(dir, docRel), openAPIDocWithServer(srv.URL))
 
 	cases := []struct {
-		name string
-		args []string
+		name     string
+		selector string
 	}{
-		{name: "positional spec name", args: []string{"Create User", "--json"}},
-		{name: "flag --name", args: []string{"--name", "Create User", "--json"}},
-		{name: "positional file path", args: []string{specRel, "--json"}},
+		{name: "by operationId", selector: "getUser"},
+		{name: "by METHOD /path", selector: "GET /users/{id}"},
 	}
 
 	for _, tc := range cases {
@@ -52,8 +116,8 @@ func TestSendJSONByNameFlagPositionalNameAndPath(t *testing.T) {
 			})
 			var out bytes.Buffer
 			cmd.SetOut(&out)
-			cmd.SetErr(&out)
-			cmd.SetArgs(tc.args)
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs([]string{docRel, tc.selector, "--json"})
 
 			if err := cmd.Execute(); err != nil {
 				t.Fatalf("Execute returned error: %v", err)
@@ -69,10 +133,16 @@ func TestSendJSONByNameFlagPositionalNameAndPath(t *testing.T) {
 				t.Fatalf("invalid JSON output: %v\nraw: %s", err, raw)
 			}
 
-			if got.Request.Name != "Create User" || got.Request.Method != "POST" || got.Request.URL != srv.URL {
+			if lastPath != "/users/42" || lastQuery != "expand=profile" || lastHeader != "trace-1" {
+				t.Fatalf("unexpected server request: path=%q query=%q header=%q", lastPath, lastQuery, lastHeader)
+			}
+			if got.Request.Document != "api/users.yaml" || got.Request.OperationID != "getUser" || got.Request.Method != "GET" {
 				t.Fatalf("unexpected request summary: %+v", got.Request)
 			}
-			if got.Response.StatusCode != http.StatusCreated || got.Response.Status != "201 Created" {
+			if got.Request.URL != srv.URL+"/users/42?expand=profile" {
+				t.Fatalf("unexpected request url: %q", got.Request.URL)
+			}
+			if got.Response.StatusCode != http.StatusOK || got.Response.Status != "200 OK" {
 				t.Fatalf("unexpected response status: %+v", got.Response)
 			}
 			if got.Response.Headers.Get("X-Test") != "ok" {
@@ -89,25 +159,226 @@ func TestSendJSONByNameFlagPositionalNameAndPath(t *testing.T) {
 	}
 }
 
-func TestSendJSONStructuredErrors(t *testing.T) {
+func TestSendOverridesReflectInSentRequest(t *testing.T) {
+	var (
+		gotPath        string
+		gotQuery       string
+		gotAccept      string
+		gotAuth        string
+		gotContentType string
+		gotBody        string
+	)
+	overrideSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotAccept = r.Header.Get("Accept")
+		gotAuth = r.Header.Get("Authorization")
+		gotContentType = r.Header.Get("Content-Type")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer overrideSrv.Close()
+
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "broken.json"), `{invalid json`)
+	writeFile(t, filepath.Join(dir, "users.yaml"), openAPIDocWithServer("http://127.0.0.1:1"))
+
+	t.Run("server param header and body overrides", func(t *testing.T) {
+		cmd := send.NewCommand(send.Options{
+			WorkDir:  dir,
+			Executor: core.NewHTTPExecutorWithClient(overrideSrv.Client()),
+		})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{
+			"users.yaml", "createUser", "--json",
+			"--server", overrideSrv.URL,
+			"--param", "dry_run=true",
+			"--header", "Authorization: Bearer secret",
+			"--header", "Accept: application/json, text/plain",
+			"--body", `{"name":"Linus","role":"maintainer"}`,
+		})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+
+		if gotPath != "/users" || gotQuery != "dry_run=true" {
+			t.Fatalf("unexpected path/query: %q %q", gotPath, gotQuery)
+		}
+		if gotAuth != "Bearer secret" || gotAccept != "application/json, text/plain" {
+			t.Fatalf("unexpected headers: auth=%q accept=%q", gotAuth, gotAccept)
+		}
+		if gotContentType != "application/json" {
+			t.Fatalf("expected default content-type application/json, got %q", gotContentType)
+		}
+		var sentBody map[string]any
+		if err := json.Unmarshal([]byte(gotBody), &sentBody); err != nil {
+			t.Fatalf("invalid sent body %q: %v", gotBody, err)
+		}
+		if sentBody["name"] != "Linus" {
+			t.Fatalf("unexpected sent body: %+v", sentBody)
+		}
+	})
+
+	t.Run("named example override", func(t *testing.T) {
+		cmd := send.NewCommand(send.Options{
+			WorkDir:  dir,
+			Executor: core.NewHTTPExecutorWithClient(overrideSrv.Client()),
+		})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{
+			"users.yaml", "getUser", "--json",
+			"--server", overrideSrv.URL,
+			"--example", "grace",
+		})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if gotPath != "/users/99" {
+			t.Fatalf("expected /users/99 from example grace, got %q", gotPath)
+		}
+	})
+
+	t.Run("param overrides example value", func(t *testing.T) {
+		cmd := send.NewCommand(send.Options{
+			WorkDir:  dir,
+			Executor: core.NewHTTPExecutorWithClient(overrideSrv.Client()),
+		})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{
+			"users.yaml", "getUser", "--json",
+			"--server", overrideSrv.URL,
+			"--example", "grace",
+			"--param", "id=123",
+			"--param", "expand=full",
+		})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if gotPath != "/users/123" || gotQuery != "expand=full" {
+			t.Fatalf("expected /users/123?expand=full, got %s?%s", gotPath, gotQuery)
+		}
+	})
+
+	t.Run("raw string body override", func(t *testing.T) {
+		cmd := send.NewCommand(send.Options{
+			WorkDir:  dir,
+			Executor: core.NewHTTPExecutorWithClient(overrideSrv.Client()),
+		})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{
+			"users.yaml", "createUser", "--json",
+			"--server", overrideSrv.URL,
+			"--header", "Content-Type: text/plain",
+			"--body", "plain-text-payload",
+		})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if gotBody != "plain-text-payload" || gotContentType != "text/plain" {
+			t.Fatalf("expected plain-text-payload with text/plain, got body=%q content-type=%q", gotBody, gotContentType)
+		}
+	})
+}
+
+func TestSendStructuredErrorsSendNothing(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
 
 	closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	unreachableURL := closedSrv.URL
 	closedSrv.Close()
-	writeFile(t, filepath.Join(dir, "unreachable.json"), fmt.Sprintf(`{"name":"Unreachable","method":"GET","url":%q}`, unreachableURL))
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "users.yaml"), openAPIDocWithServer(srv.URL))
+	writeFile(t, filepath.Join(dir, "no_server.yaml"), `openapi: 3.0.3
+info:
+  title: No Server
+  version: "1.0"
+paths:
+  /ping:
+    get:
+      operationId: ping
+      responses:
+        "200":
+          description: OK
+`)
+	writeFile(t, filepath.Join(dir, "broken.yaml"), "openapi: [invalid")
+	writeFile(t, filepath.Join(dir, "unreachable.yaml"), openAPIDocWithServer(unreachableURL))
 
 	cases := []struct {
-		name         string
-		args         []string
-		expectedKind string
+		name              string
+		args              []string
+		expectedKind      string
+		expectedParam     string
+		expectedAvailable []string
 	}{
-		{name: "missing spec path", args: []string{"missing.json", "--json"}, expectedKind: cli.ErrKindSpecNotFound},
-		{name: "unknown spec name", args: []string{"--name", "Does Not Exist", "--json"}, expectedKind: cli.ErrKindSpecNotFound},
-		{name: "malformed json spec", args: []string{"broken.json", "--json"}, expectedKind: cli.ErrKindInvalidSpec},
-		{name: "unreachable url", args: []string{"unreachable.json", "--json"}, expectedKind: string(core.ErrKindNetwork)},
-		{name: "missing arguments", args: []string{"--json"}, expectedKind: cli.ErrKindInvalidArgument},
+		{
+			name:              "unknown operation includes available operations",
+			args:              []string{"users.yaml", "doesNotExist", "--json"},
+			expectedKind:      cli.ErrKindOperationNotFound,
+			expectedAvailable: []string{"getBySlug", "createUser", "getUser"},
+		},
+		{
+			name:              "unknown example includes available examples",
+			args:              []string{"users.yaml", "getUser", "--example", "nope", "--json"},
+			expectedKind:      cli.ErrKindExampleNotFound,
+			expectedAvailable: []string{"ada", "grace"},
+		},
+		{
+			name:          "missing required parameter",
+			args:          []string{"users.yaml", "getBySlug", "--json"},
+			expectedKind:  cli.ErrKindMissingParameter,
+			expectedParam: "slug",
+		},
+		{
+			name:         "missing server URL",
+			args:         []string{"no_server.yaml", "ping", "--json"},
+			expectedKind: cli.ErrKindMissingServerURL,
+		},
+		{
+			name:         "missing document",
+			args:         []string{"missing.yaml", "getUser", "--json"},
+			expectedKind: cli.ErrKindSpecNotFound,
+		},
+		{
+			name:         "malformed document",
+			args:         []string{"broken.yaml", "getUser", "--json"},
+			expectedKind: cli.ErrKindInvalidSpec,
+		},
+		{
+			name:         "missing arguments",
+			args:         []string{"users.yaml", "--json"},
+			expectedKind: cli.ErrKindInvalidArgument,
+		},
+		{
+			name:         "invalid param format",
+			args:         []string{"users.yaml", "getUser", "--param", "badparam", "--json"},
+			expectedKind: cli.ErrKindInvalidArgument,
+		},
+		{
+			name:         "invalid header format",
+			args:         []string{"users.yaml", "getUser", "--header", "BadHeader", "--json"},
+			expectedKind: cli.ErrKindInvalidArgument,
+		},
+		{
+			name:         "unreachable server",
+			args:         []string{"unreachable.yaml", "getUser", "--json"},
+			expectedKind: string(core.ErrKindNetwork),
+		},
 	}
 
 	for _, tc := range cases {
@@ -139,7 +410,76 @@ func TestSendJSONStructuredErrors(t *testing.T) {
 			if payload.Error.Message == "" {
 				t.Fatalf("expected non-empty error message: %+v", payload)
 			}
+			if tc.expectedParam != "" && payload.Error.Parameter != tc.expectedParam {
+				t.Fatalf("expected parameter %q, got %q", tc.expectedParam, payload.Error.Parameter)
+			}
+			if len(tc.expectedAvailable) > 0 && !slices.Equal(payload.Error.Available, tc.expectedAvailable) {
+				t.Fatalf("expected available %v, got %v", tc.expectedAvailable, payload.Error.Available)
+			}
 		})
+	}
+
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP requests sent on error cases, got %d", hits.Load())
+	}
+}
+
+func TestSendRejectsLegacyRioSpecWithConvertHint(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "old.json"), fmt.Sprintf(`{"name":"Old Spec","method":"GET","url":%q}`, srv.URL))
+
+	for _, jsonMode := range []bool{false, true} {
+		args := []string{"old.json", "Old Spec"}
+		if jsonMode {
+			args = append(args, "--json")
+		}
+		cmd := send.NewCommand(send.Options{
+			WorkDir:  dir,
+			Executor: core.NewHTTPExecutorWithClient(srv.Client()),
+		})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("jsonMode=%v: expected error for legacy rio JSON spec", jsonMode)
+		}
+		if !strings.Contains(err.Error(), "rio convert") {
+			t.Fatalf("jsonMode=%v: expected error to point to rio convert, got %q", jsonMode, err.Error())
+		}
+		if jsonMode {
+			var payload cli.ErrorPayload
+			if unmarshalErr := json.Unmarshal([]byte(err.Error()), &payload); unmarshalErr != nil {
+				t.Fatalf("expected valid JSON error, got %q: %v", err.Error(), unmarshalErr)
+			}
+			if payload.Error.Kind != cli.ErrKindLegacySpecFormat {
+				t.Fatalf("expected kind %q, got %q", cli.ErrKindLegacySpecFormat, payload.Error.Kind)
+			}
+		}
+	}
+
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 requests sent for legacy spec, got %d", hits.Load())
+	}
+}
+
+func TestSendRemovedNameFlagRejected(t *testing.T) {
+	cmd := send.NewCommand(send.Options{WorkDir: t.TempDir()})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--name", "getUser"})
+
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected error for removed --name flag")
 	}
 }
 
@@ -155,7 +495,7 @@ func TestSendFailFlagOn4xxAnd5xxOutputsPayloadAndErrors(t *testing.T) {
 			defer srv.Close()
 
 			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, "spec.json"), fmt.Sprintf(`{"name":"FailSpec","method":"GET","url":%q}`, srv.URL))
+			writeFile(t, filepath.Join(dir, "api.yaml"), openAPIDocWithServer(srv.URL))
 
 			cmd := send.NewCommand(send.Options{
 				WorkDir:  dir,
@@ -164,7 +504,7 @@ func TestSendFailFlagOn4xxAnd5xxOutputsPayloadAndErrors(t *testing.T) {
 			var out bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{"FailSpec", "--json", "--fail"})
+			cmd.SetArgs([]string{"api.yaml", "getUser", "--json", "--fail"})
 
 			err := cmd.Execute()
 			if err == nil {
@@ -195,7 +535,7 @@ func TestSendNonTTYDisablesANSIWithoutJSON(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "spec.json"), fmt.Sprintf(`{"name":"Hello","method":"GET","url":%q}`, srv.URL))
+	writeFile(t, filepath.Join(dir, "api.yaml"), openAPIDocWithServer(srv.URL))
 
 	cmd := send.NewCommand(send.Options{
 		WorkDir:  dir,
@@ -203,7 +543,7 @@ func TestSendNonTTYDisablesANSIWithoutJSON(t *testing.T) {
 	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"Hello", "--verbose"})
+	cmd.SetArgs([]string{"api.yaml", "getUser", "--verbose"})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute returned error: %v", err)
@@ -213,48 +553,6 @@ func TestSendNonTTYDisablesANSIWithoutJSON(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Request:") || !strings.Contains(out.String(), "Response:") {
 		t.Fatalf("expected verbose sections in output, got %q", out.String())
-	}
-}
-
-func TestSendBackwardCompatibleWithV0Examples(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	defer srv.Close()
-
-	store := core.NewFileStore()
-	for _, example := range []string{"../../examples/send_get_request.json", "../../examples/send_post_request.json"} {
-		req, err := store.Load(example)
-		if err != nil {
-			t.Fatalf("failed to load v0 example %s: %v", example, err)
-		}
-		req.URL = srv.URL
-
-		dir := t.TempDir()
-		saved, err := store.Save(filepath.Join(dir, "spec.json"), req)
-		if err != nil {
-			t.Fatalf("save spec: %v", err)
-		}
-
-		cmd := send.NewCommand(send.Options{
-			WorkDir:  dir,
-			Executor: core.NewHTTPExecutorWithClient(srv.Client()),
-		})
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetArgs([]string{saved, "--json"})
-
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("Execute failed for %s: %v", example, err)
-		}
-		var got send.SendOutput
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-			t.Fatalf("invalid json for %s: %v", example, err)
-		}
-		if got.Response.StatusCode != http.StatusOK {
-			t.Fatalf("expected 200 for %s, got %d", example, got.Response.StatusCode)
-		}
 	}
 }
 

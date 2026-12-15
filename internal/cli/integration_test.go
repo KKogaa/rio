@@ -32,7 +32,7 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
+		_, _ = fmt.Fprintf(w, `{"status":"ok","path":%q,"header":%q}`, r.URL.Path, r.Header.Get("X-Custom"))
 	}))
 	defer srv.Close()
 
@@ -41,19 +41,61 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 	closedSrv.Close()
 
 	workDir := t.TempDir()
-	writeFile(t, filepath.Join(workDir, "nested", "create_user.json"), fmt.Sprintf(
-		`{"name":"Create User","method":"POST","url":%q,"headers":{"Content-Type":"application/json"},"body":{"name":"Ada"}}`,
-		srv.URL+"/users",
-	))
-	writeFile(t, filepath.Join(workDir, "fail.json"), fmt.Sprintf(
-		`{"name":"Fail Spec","method":"GET","url":%q}`,
-		srv.URL+"/fail",
-	))
+	openAPIDoc := fmt.Sprintf(`openapi: 3.0.3
+info:
+  title: Demo API
+  version: "1.0"
+servers:
+  - url: %s
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      summary: Get user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          examples:
+            ada:
+              value: "42"
+      responses:
+        "200":
+          description: OK
+  /fail:
+    get:
+      operationId: failOp
+      summary: Always fails
+      responses:
+        "500":
+          description: Error
+  /needs-param/{slug}:
+    get:
+      operationId: needsParam
+      parameters:
+        - name: slug
+          in: path
+          required: true
+      responses:
+        "200":
+          description: OK
+`, srv.URL)
+	writeFile(t, filepath.Join(workDir, "api", "demo.yaml"), openAPIDoc)
+	writeFile(t, filepath.Join(workDir, "no_server.yaml"), `openapi: 3.0.3
+info:
+  title: No Server
+  version: "1.0"
+paths:
+  /ping:
+    get:
+      operationId: ping
+      responses:
+        "200":
+          description: OK
+`)
+	writeFile(t, filepath.Join(workDir, "legacy.json"), fmt.Sprintf(`{"name":"Legacy","method":"GET","url":%q}`, srv.URL))
 	writeFile(t, filepath.Join(workDir, "broken.json"), `{not-json`)
-	writeFile(t, filepath.Join(workDir, "unreachable.json"), fmt.Sprintf(
-		`{"name":"Unreachable","method":"GET","url":%q}`,
-		unreachableURL,
-	))
+	writeFile(t, filepath.Join(workDir, "unreachable.yaml"), strings.ReplaceAll(openAPIDoc, srv.URL, unreachableURL))
 
 	t.Run("list --json", func(t *testing.T) {
 		stdout, stderr, code := runRio(t, binPath, workDir, "list", "--json")
@@ -63,21 +105,24 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 		if strings.Contains(stdout, "\x1b") {
 			t.Fatalf("unexpected ANSI in stdout: %q", stdout)
 		}
-		var specs []cli.SpecSummary
-		if err := json.Unmarshal([]byte(stdout), &specs); err != nil {
+		var ops []cli.OperationSummary
+		if err := json.Unmarshal([]byte(stdout), &ops); err != nil {
 			t.Fatalf("invalid json: %v\nstdout: %s", err, stdout)
 		}
-		if len(specs) != 3 {
-			t.Fatalf("expected 3 valid specs, got %d: %+v", len(specs), specs)
+		if len(ops) != 7 {
+			t.Fatalf("expected 7 valid operations across OpenAPI docs, got %d: %+v", len(ops), ops)
+		}
+		if ops[0].Document != "api/demo.yaml" {
+			t.Fatalf("unexpected first operation document: %+v", ops[0])
 		}
 	})
 
-	t.Run("send --json by name and path", func(t *testing.T) {
-		for _, args := range [][]string{
-			{"send", "Create User", "--json"},
-			{"send", "--name", "Create User", "--json"},
-			{"send", "nested/create_user.json", "--json"},
-		} {
+	t.Run("send --json by operationId and method path with overrides", func(t *testing.T) {
+		cases := [][]string{
+			{"send", "api/demo.yaml", "getUser", "--json", "--header", "X-Custom: from-cli"},
+			{"send", "api/demo.yaml", "GET /users/{id}", "--json", "--param", "id=7", "--header", "X-Custom: from-cli"},
+		}
+		for _, args := range cases {
 			stdout, stderr, code := runRio(t, binPath, workDir, args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("args %v: expected exit 0 and empty stderr, got code=%d stderr=%q", args, code, stderr)
@@ -86,8 +131,12 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 				t.Fatalf("args %v: invalid json: %v\nstdout: %s", args, err, stdout)
 			}
-			if got.Request.Name != "Create User" || got.Response.StatusCode != http.StatusOK {
+			if got.Request.OperationID != "getUser" || got.Response.StatusCode != http.StatusOK {
 				t.Fatalf("args %v: unexpected output: %+v", args, got)
+			}
+			bodyMap, ok := got.Response.Body.(map[string]any)
+			if !ok || bodyMap["header"] != "from-cli" {
+				t.Fatalf("args %v: expected overridden header echoed back, got %#v", args, got.Response.Body)
 			}
 		}
 	})
@@ -97,10 +146,13 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 			args []string
 			kind string
 		}{
-			{args: []string{"send", "missing.json", "--json"}, kind: cli.ErrKindSpecNotFound},
-			{args: []string{"send", "--name", "NoSuchSpec", "--json"}, kind: cli.ErrKindSpecNotFound},
-			{args: []string{"send", "broken.json", "--json"}, kind: cli.ErrKindInvalidSpec},
-			{args: []string{"send", "unreachable.json", "--json"}, kind: "network"},
+			{args: []string{"send", "missing.yaml", "getUser", "--json"}, kind: cli.ErrKindSpecNotFound},
+			{args: []string{"send", "api/demo.yaml", "unknownOp", "--json"}, kind: cli.ErrKindOperationNotFound},
+			{args: []string{"send", "api/demo.yaml", "needsParam", "--json"}, kind: cli.ErrKindMissingParameter},
+			{args: []string{"send", "no_server.yaml", "ping", "--json"}, kind: cli.ErrKindMissingServerURL},
+			{args: []string{"send", "legacy.json", "Legacy", "--json"}, kind: cli.ErrKindLegacySpecFormat},
+			{args: []string{"send", "broken.json", "getUser", "--json"}, kind: cli.ErrKindInvalidSpec},
+			{args: []string{"send", "unreachable.yaml", "getUser", "--json"}, kind: "network"},
 		}
 		for _, tc := range cases {
 			stdout, stderr, code := runRio(t, binPath, workDir, tc.args...)
@@ -121,7 +173,7 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 	})
 
 	t.Run("send --json --fail outputs response payload and exits non-zero", func(t *testing.T) {
-		stdout, stderr, code := runRio(t, binPath, workDir, "send", "Fail Spec", "--json", "--fail")
+		stdout, stderr, code := runRio(t, binPath, workDir, "send", "api/demo.yaml", "failOp", "--json", "--fail")
 		if code == 0 {
 			t.Fatal("expected non-zero exit code for 500 with --fail")
 		}
@@ -144,8 +196,8 @@ func TestBinaryCLIEndToEnd(t *testing.T) {
 	t.Run("non-TTY without --json disables ANSI", func(t *testing.T) {
 		for _, args := range [][]string{
 			{"list"},
-			{"send", "Create User"},
-			{"create", "created.json", "-r", "Created", "-m", "GET", "-u", srv.URL},
+			{"send", "api/demo.yaml", "getUser"},
+			{"send", "api/demo.yaml", "getUser", "--verbose"},
 		} {
 			stdout, stderr, code := runRio(t, binPath, workDir, args...)
 			if code != 0 || stderr != "" {
