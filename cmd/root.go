@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	agentscmd "github.com/KKogaa/rio/cmd/agents"
 	"github.com/KKogaa/rio/cmd/completion"
 	"github.com/KKogaa/rio/cmd/create"
 	"github.com/KKogaa/rio/cmd/detect"
@@ -36,6 +37,7 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root.AddCommand(completion.CompletionCmd)
 	root.AddCommand(skillscmd.NewSkillsCmd())
 	root.AddCommand(detect.DetectCmd)
+	root.AddCommand(agentscmd.NewAgentsCmd())
 
 	return root
 }
