@@ -176,7 +176,7 @@ func useSavedEdits(flag *bool) bool {
 }
 
 func previewRequest(req core.Request, scrub *strings.Replacer) *core.Request {
-	clean := scrubRequest(cli.RequestSummary{URL: req.URL, Headers: req.Headers, Body: req.Body}, scrub)
+	clean := cli.ScrubRequest(cli.RequestSummary{URL: req.URL, Headers: req.Headers, Body: req.Body}, scrub)
 	req.URL, req.Headers, req.Body = clean.URL, clean.Headers, clean.Body
 	return &req
 }
@@ -223,11 +223,11 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 	summary := cli.BuildSendOutput(cli.PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req.Echo}, resp)
 	body, truncated := truncateBody(resp.RawBody, s.opts.MaxBodyBytes)
 	result := SendResult{
-		Request: scrubRequest(summary.Request, scrub),
+		Request: cli.ScrubRequest(summary.Request, scrub),
 		Response: ResponseResult{
 			StatusCode:    resp.StatusCode,
 			Status:        scrub.Replace(resp.Status),
-			Headers:       scrubHeader(summary.Response.Headers, scrub),
+			Headers:       cli.ScrubHeader(summary.Response.Headers, scrub),
 			ContentType:   scrub.Replace(resp.ContentType),
 			DurationMS:    summary.Response.DurationMS,
 			Body:          body,

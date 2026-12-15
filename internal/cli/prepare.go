@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/core"
 	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/KKogaa/rio/internal/store"
@@ -24,14 +25,19 @@ type ProjectSendInput struct {
 	Env        string
 	SavedEdits bool
 	Overlay    openapi.ResolveOptions
+	Templates  map[string]string
 	ExtraVars  map[string]string
+	SecretKeys []string
 }
 
 // PreparedProjectSend is a request ready to send, holding real secret values.
 type PreparedProjectSend struct {
 	PreparedSend
+	Echo    core.Request
 	Env     string
 	Secrets []env.Var
+	Vars    map[string]string
+	EnvVars map[string]string
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
@@ -49,17 +55,21 @@ func PrepareProjectSend(ctx context.Context, st *store.Store, in ProjectSendInpu
 	if err != nil {
 		return PreparedProjectSend{}, err
 	}
-	project, err := loadSendProject(ctx, st, in)
+	environment, err := loadSendProject(ctx, st, in)
 	if err != nil {
 		return PreparedProjectSend{}, err
 	}
+	project := environment.withTemplates(in.Templates, in.ExtraVars, in.SecretKeys).withVars(in.ExtraVars, in.SecretKeys)
 	call := in.Overlay
 	call.Example = in.Case
 	built, err := project.Build(BuildInput{Document: relPath, Doc: doc, Operation: op, Call: call, SavedEdits: in.SavedEdits})
 	return PreparedProjectSend{
 		PreparedSend: PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: built.Send},
+		Echo:         built.Echo,
 		Env:          project.EnvName,
 		Secrets:      built.Secrets,
+		Vars:         project.Vars(false),
+		EnvVars:      environment.Vars(false),
 	}, err
 }
 
@@ -75,7 +85,7 @@ func loadSendProject(ctx context.Context, st *store.Store, in ProjectSendInput) 
 	if in.Env == NoEnvironment {
 		project.EnvName, project.vars = "", nil
 	}
-	return project.withVars(in.ExtraVars), nil
+	return project, nil
 }
 
 func findDocument(ctx context.Context, dir, selector string) (string, error) {
