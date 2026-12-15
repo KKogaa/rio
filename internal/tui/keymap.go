@@ -73,7 +73,7 @@ func DefaultKeyMap() KeyMap {
 		),
 		Agents: key.NewBinding(
 			key.WithKeys("A"),
-			key.WithHelp("A", "agent windows"),
+			key.WithHelp("A", "agents"),
 		),
 		PrevExample: key.NewBinding(
 			key.WithKeys("left", "h", "["),

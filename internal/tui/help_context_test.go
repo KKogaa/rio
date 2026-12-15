@@ -23,13 +23,22 @@ func TestFooterIsContextual(t *testing.T) {
 func TestFullHelpGrouped(t *testing.T) {
 	m := typeText(newFinderModel(t, 130, 36), "?")
 	v := m.View()
-	for _, want := range []string{"find", "send", "edit request", "case", "open agent", "agent windows", "detect contracts", "reload", "quit"} {
+	for _, want := range []string{"find", "send", "edit request", "case", "open agent", "agents", "detect contracts", "reload", "quit"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("full help missing %q", want)
 		}
 	}
 	if strings.Contains(v, "prev example") || strings.Contains(v, "next example") {
 		t.Errorf("help should say case, not example")
+	}
+}
+
+func TestFullHelpFitsAt80Cols(t *testing.T) {
+	v := typeText(newFinderModel(t, 80, 24), "?").View()
+	for _, want := range []string{"agents", "detect contracts", "quit"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("80-col full help missing %q", want)
+		}
 	}
 }
 
