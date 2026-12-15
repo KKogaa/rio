@@ -7,7 +7,7 @@ type ReloadSpecsMsg struct {
 }
 
 type SpecsLoadedMsg struct {
-	Specs          []core.Spec
+	Documents      []DocumentGroup
 	Err            error
 	SelectSpecName string
 }

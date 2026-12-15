@@ -4,13 +4,20 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/KKogaa/rio/internal/core"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
+type listRow struct {
+	isHeader bool
+	docLabel string
+	opIndex  int
+}
+
 type SpecList struct {
-	specs    []core.Spec
+	items    []OperationEntry
+	rows     []listRow
+	opToRow  []int
 	selected int
 	offset   int
 	width    int
@@ -21,8 +28,10 @@ type SpecList struct {
 
 func NewSpecList(dir string) SpecList {
 	return SpecList{
-		specs: []core.Spec{},
-		dir:   dir,
+		items:   []OperationEntry{},
+		rows:    []listRow{},
+		opToRow: []int{},
+		dir:     dir,
 	}
 }
 
@@ -32,19 +41,16 @@ func (l *SpecList) SetSize(width, height int) {
 	l.clampViewport()
 }
 
-func (l *SpecList) SetSpecs(specs []core.Spec, selectName string) {
+func (l *SpecList) SetDocuments(docs []DocumentGroup, selectName string) {
 	prevKey := ""
 	if current, ok := l.Selected(); ok {
-		prevKey = specKey(current)
+		prevKey = current.Key()
 	}
 
-	if specs == nil {
-		specs = []core.Spec{}
-	}
-	l.specs = specs
+	l.items, l.rows, l.opToRow = flattenDocuments(docs)
 	l.loadErr = nil
 
-	if len(l.specs) == 0 {
+	if len(l.items) == 0 {
 		l.selected = 0
 		l.offset = 0
 		return
@@ -66,8 +72,8 @@ func (l *SpecList) SetSpecs(specs []core.Spec, selectName string) {
 		}
 	}
 
-	if l.selected >= len(l.specs) {
-		l.selected = len(l.specs) - 1
+	if l.selected >= len(l.items) {
+		l.selected = len(l.items) - 1
 	}
 	if l.selected < 0 {
 		l.selected = 0
@@ -77,24 +83,26 @@ func (l *SpecList) SetSpecs(specs []core.Spec, selectName string) {
 
 func (l *SpecList) SetError(err error) {
 	l.loadErr = err
-	l.specs = []core.Spec{}
+	l.items = []OperationEntry{}
+	l.rows = []listRow{}
+	l.opToRow = []int{}
 	l.selected = 0
 	l.offset = 0
 }
 
 func (l SpecList) Len() int {
-	return len(l.specs)
+	return len(l.items)
 }
 
 func (l SpecList) SelectedIndex() int {
 	return l.selected
 }
 
-func (l SpecList) Selected() (core.Spec, bool) {
-	if len(l.specs) == 0 || l.selected < 0 || l.selected >= len(l.specs) {
-		return core.Spec{}, false
+func (l SpecList) Selected() (OperationEntry, bool) {
+	if len(l.items) == 0 || l.selected < 0 || l.selected >= len(l.items) {
+		return OperationEntry{}, false
 	}
-	return l.specs[l.selected], true
+	return l.items[l.selected], true
 }
 
 func (l *SpecList) MoveUp() bool {
@@ -107,7 +115,7 @@ func (l *SpecList) MoveUp() bool {
 }
 
 func (l *SpecList) MoveDown() bool {
-	if l.selected >= len(l.specs)-1 {
+	if l.selected >= len(l.items)-1 {
 		return false
 	}
 	l.selected++
@@ -126,11 +134,11 @@ func (l *SpecList) PageUp() bool {
 }
 
 func (l *SpecList) PageDown() bool {
-	if len(l.specs) == 0 || l.selected >= len(l.specs)-1 {
+	if len(l.items) == 0 || l.selected >= len(l.items)-1 {
 		return false
 	}
 	step := max(l.visibleRows(), 1)
-	l.selected = min(l.selected+step, len(l.specs)-1)
+	l.selected = min(l.selected+step, len(l.items)-1)
 	l.clampViewport()
 	return true
 }
@@ -139,7 +147,7 @@ func (l SpecList) View(focused bool, styles Styles) string {
 	innerWidth := max(l.width-4, 1)
 	innerHeight := max(l.height-3, 1)
 
-	title := fmt.Sprintf("1 Specs (%d)", len(l.specs))
+	title := fmt.Sprintf("1 Operations (%d)", len(l.items))
 	titleStyle := styles.PaneTitle
 	borderStyle := styles.Pane
 	if focused {
@@ -160,42 +168,55 @@ func (l SpecList) View(focused bool, styles Styles) string {
 
 func (l SpecList) renderBody(innerWidth, innerHeight int, styles Styles) string {
 	if l.loadErr != nil {
-		return FormatError(l.loadErr, innerWidth, styles)
+		errBlock := FormatError(l.loadErr, innerWidth, styles)
+		hint := renderEmptyHint(l.dir, innerWidth, styles)
+		return errBlock + "\n\n" + hint
 	}
-	if len(l.specs) == 0 {
-		msg := fmt.Sprintf("No rio specs found in %s.\nPress R to reload.", l.dir)
-		return styles.EmptyState.Render(wrapBlock(msg, innerWidth))
+	if len(l.items) == 0 {
+		return renderEmptyHint(l.dir, innerWidth, styles)
 	}
 
-	end := min(l.offset+innerHeight, len(l.specs))
+	end := min(l.offset+innerHeight, len(l.rows))
 	lines := make([]string, 0, end-l.offset)
 	for i := l.offset; i < end; i++ {
-		lines = append(lines, l.renderRow(i, innerWidth, styles))
+		lines = append(lines, l.renderRow(l.rows[i], innerWidth, styles))
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (l SpecList) renderRow(idx, innerWidth int, styles Styles) string {
-	spec := l.specs[idx]
-	method := strings.ToUpper(strings.TrimSpace(spec.Request.Method))
-	if len(method) > 4 {
-		method = method[:4]
-	}
-	name := spec.SpecName
-	if name == "" {
-		name = spec.Filename
+func (l SpecList) renderRow(row listRow, innerWidth int, styles Styles) string {
+	if row.isHeader {
+		return ansi.Truncate(styles.SectionLabel.Render(row.docLabel), innerWidth, "…")
 	}
 
-	if idx == l.selected {
-		raw := fmt.Sprintf("▸ %-4s %s", method, name)
+	entry := l.items[row.opIndex]
+	method := strings.ToUpper(strings.TrimSpace(entry.Operation.Method))
+	label := entry.Label()
+	summaryText := entry.Operation.Path
+	if label != "" {
+		summaryText += " " + label
+	}
+
+	if row.opIndex == l.selected {
+		raw := fmt.Sprintf("▸ %-4s %s", method, summaryText)
 		truncated := ansi.Truncate(raw, innerWidth, "…")
 		return styles.SelectedItem.Width(innerWidth).Render(truncated)
 	}
 
-	prefix := "  " + styles.MethodStyle(spec.Request.Method).Render(fmt.Sprintf("%-4s", method)) + " "
-	availName := max(innerWidth-7, 1)
-	truncatedName := ansi.Truncate(name, availName, "…")
-	return lipgloss.JoinHorizontal(lipgloss.Top, prefix, styles.NormalItem.Render(truncatedName))
+	methodBadge := fmt.Sprintf("%-4s", method)
+	prefix := "  " + styles.MethodStyle(method).Render(methodBadge) + " "
+	prefixWidth := 2 + len(methodBadge) + 1
+	avail := max(innerWidth-prefixWidth, 1)
+
+	if label == "" {
+		truncatedPath := ansi.Truncate(entry.Operation.Path, avail, "…")
+		return lipgloss.JoinHorizontal(lipgloss.Top, prefix, styles.NormalItem.Render(truncatedPath))
+	}
+
+	pathRendered := styles.NormalItem.Render(entry.Operation.Path)
+	labelRendered := styles.Muted.Render(" " + label)
+	combined := ansi.Truncate(pathRendered+labelRendered, avail, "…")
+	return lipgloss.JoinHorizontal(lipgloss.Top, prefix, combined)
 }
 
 func (l SpecList) visibleRows() int {
@@ -203,14 +224,25 @@ func (l SpecList) visibleRows() int {
 }
 
 func (l *SpecList) clampViewport() {
+	if len(l.items) == 0 || len(l.opToRow) == 0 {
+		l.offset = 0
+		return
+	}
+
 	rows := l.visibleRows()
-	if l.selected < l.offset {
-		l.offset = l.selected
+	selectedRow := l.opToRow[l.selected]
+
+	if selectedRow < l.offset {
+		l.offset = selectedRow
 	}
-	if l.selected >= l.offset+rows {
-		l.offset = l.selected - rows + 1
+	if selectedRow > 0 && l.rows[selectedRow-1].isHeader && selectedRow-1 < l.offset {
+		l.offset = selectedRow - 1
 	}
-	maxOffset := max(len(l.specs)-rows, 0)
+	if selectedRow >= l.offset+rows {
+		l.offset = selectedRow - rows + 1
+	}
+
+	maxOffset := max(len(l.rows)-rows, 0)
 	if l.offset > maxOffset {
 		l.offset = maxOffset
 	}
@@ -220,8 +252,8 @@ func (l *SpecList) clampViewport() {
 }
 
 func (l SpecList) findByName(name string) int {
-	for i, s := range l.specs {
-		if s.SpecName == name || s.Filename == name {
+	for i, item := range l.items {
+		if matchesOperationSelector(item, name) {
 			return i
 		}
 	}
@@ -229,17 +261,52 @@ func (l SpecList) findByName(name string) int {
 }
 
 func (l SpecList) findByKey(key string) int {
-	for i, s := range l.specs {
-		if specKey(s) == key {
+	for i, item := range l.items {
+		if item.Key() == key {
 			return i
 		}
 	}
 	return -1
 }
 
-func specKey(s core.Spec) string {
-	if s.Filename != "" {
-		return s.Filename
+func matchesOperationSelector(item OperationEntry, selector string) bool {
+	return item.Operation.OperationID == selector ||
+		item.Operation.DisplayName() == selector ||
+		item.Key() == selector ||
+		item.DocLabel == selector
+}
+
+func flattenDocuments(docs []DocumentGroup) ([]OperationEntry, []listRow, []int) {
+	items := make([]OperationEntry, 0)
+	rows := make([]listRow, 0)
+	opToRow := make([]int, 0)
+	for _, doc := range docs {
+		if len(doc.Operations) == 0 {
+			continue
+		}
+		rows = append(rows, listRow{isHeader: true, docLabel: doc.Label})
+		appendDocumentOperations(doc, &items, &rows, &opToRow)
 	}
-	return s.SpecName
+	return items, rows, opToRow
+}
+
+func appendDocumentOperations(doc DocumentGroup, items *[]OperationEntry, rows *[]listRow, opToRow *[]int) {
+	for _, op := range doc.Operations {
+		opIdx := len(*items)
+		*items = append(*items, OperationEntry{
+			DocLabel:  doc.Label,
+			DocPath:   doc.Path,
+			Operation: op,
+		})
+		*opToRow = append(*opToRow, len(*rows))
+		*rows = append(*rows, listRow{opIndex: opIdx})
+	}
+}
+
+func renderEmptyHint(dir string, width int, styles Styles) string {
+	msg := fmt.Sprintf(
+		"No OpenAPI documents found in %s.\n\nAdd a document with:\n  rio create\n  rio convert\n\nPress R to reload.",
+		dir,
+	)
+	return styles.EmptyState.Render(wrapBlock(msg, width))
 }

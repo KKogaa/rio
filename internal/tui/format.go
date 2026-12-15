@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,18 +15,33 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func FormatRequest(spec core.Spec, width int, styles Styles) string {
-	req := spec.Request
+func FormatOperationRequest(
+	entry OperationEntry,
+	activeExample string,
+	req core.Request,
+	resolveErr error,
+	width int,
+	styles Styles,
+) string {
 	var b strings.Builder
 
-	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	method := strings.ToUpper(strings.TrimSpace(entry.Operation.Method))
+	target := req.URL
+	if resolveErr != nil || target == "" {
+		target = entry.Operation.Path
+	}
+
 	b.WriteString(styles.MethodStyle(method).Render(method))
 	b.WriteString(" ")
-	b.WriteString(wrapLine(req.URL, max(width-len(method)-1, 10)))
+	b.WriteString(wrapLine(target, max(width-len(method)-1, 10)))
 	b.WriteString("\n")
-	if spec.Filename != "" {
-		b.WriteString(styles.Muted.Render("File: " + spec.Filename))
+
+	writeOperationMeta(&b, entry, activeExample, width, styles)
+
+	if resolveErr != nil {
 		b.WriteString("\n")
+		b.WriteString(FormatError(resolveErr, width, styles))
+		return b.String()
 	}
 
 	b.WriteString("\n")
@@ -44,6 +60,41 @@ func FormatRequest(spec core.Spec, width int, styles Styles) string {
 	}
 
 	return b.String()
+}
+
+func writeOperationMeta(b *strings.Builder, entry OperationEntry, activeExample string, width int, styles Styles) {
+	op := entry.Operation
+	if op.OperationID != "" && op.Summary != "" {
+		line := fmt.Sprintf("Operation: %s — %s", op.OperationID, op.Summary)
+		b.WriteString(styles.Muted.Render(wrapLine(line, width)))
+		b.WriteString("\n")
+	} else if op.OperationID != "" {
+		b.WriteString(styles.Muted.Render(wrapLine("Operation: "+op.OperationID, width)))
+		b.WriteString("\n")
+	} else if op.Summary != "" {
+		b.WriteString(styles.Muted.Render(wrapLine("Summary: "+op.Summary, width)))
+		b.WriteString("\n")
+	}
+
+	if entry.DocLabel != "" {
+		b.WriteString(styles.Muted.Render(wrapLine("Document: "+entry.DocLabel, width)))
+		b.WriteString("\n")
+	}
+
+	if len(op.Examples) > 0 && activeExample != "" {
+		line := formatExampleLine(op.Examples, activeExample)
+		b.WriteString(styles.KeyLabel.Render("Example: "))
+		b.WriteString(wrapLine(line, max(width-9, 10)))
+		b.WriteString("\n")
+	}
+}
+
+func formatExampleLine(examples []string, active string) string {
+	idx := slices.Index(examples, active)
+	if len(examples) <= 1 || idx < 0 {
+		return active
+	}
+	return fmt.Sprintf("%s (%d/%d)  [ / ]", active, idx+1, len(examples))
 }
 
 func FormatResponse(resp core.Response, width int, styles Styles) string {
