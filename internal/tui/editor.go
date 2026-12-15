@@ -330,7 +330,7 @@ func (e *Editor) validateAndBuildCase() (openapi.CaseSpec, error) {
 	if server == "" {
 		return openapi.CaseSpec{}, errors.New("server URL is required")
 	}
-	if !isValidHTTPURL(server) {
+	if !isServerValue(server) {
 		return openapi.CaseSpec{}, fmt.Errorf("server URL %q must be an http:// or https:// URL", server)
 	}
 

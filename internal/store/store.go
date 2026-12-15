@@ -54,7 +54,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // OpenMemory returns a store that lives only as long as the process.
 func OpenMemory(ctx context.Context) (*Store, error) {
-	return open(ctx, ":memory:")
+	return open(ctx, "file::memory:?_pragma=foreign_keys(1)")
 }
 
 // OpenOrMemory opens path, or an in-memory store when that fails. A non-nil error

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -23,6 +24,8 @@ func WithStore(st *store.Store, openErr error) Option {
 type storeLoadedMsg struct {
 	overrides []store.Override
 	servers   map[string]string
+	envs      []env.Environment
+	activeEnv string
 	err       error
 }
 
@@ -52,7 +55,15 @@ func (m Model) loadStoreCmd() tea.Cmd {
 			return storeLoadedMsg{err: err}
 		}
 		servers, err := st.DocServers(ctx, project)
-		return storeLoadedMsg{overrides: overrides, servers: servers, err: err}
+		if err != nil {
+			return storeLoadedMsg{err: err}
+		}
+		envs, err := st.Environments(ctx, project)
+		if err != nil {
+			return storeLoadedMsg{err: err}
+		}
+		active, err := st.ActiveEnvironment(ctx, project)
+		return storeLoadedMsg{overrides: overrides, servers: servers, envs: envs, activeEnv: active, err: err}
 	}
 }
 
@@ -103,6 +114,7 @@ func (m Model) handleStoreLoaded(msg storeLoadedMsg) (tea.Model, tea.Cmd) {
 	}
 	m.restoreOverrides(msg.overrides)
 	m.restoreServers(msg.servers)
+	m = m.restoreEnvironments(msg.envs, msg.activeEnv)
 	m.syncSelectedContent(false)
 	return m, nil
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/KKogaa/rio/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
@@ -43,13 +44,29 @@ func (m Model) specResolveOptions(entry OperationEntry, example string) openapi.
 	return openapi.ResolveOptions{Example: example, Server: m.sessionServerFor(entry)}
 }
 
+// newTemplateEditor prefills an editor that keeps {{var}} templates. A templated
+// server cannot resolve, so a stand-in fills in the other fields.
+func newTemplateEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir string) *Editor {
+	server := opts.Server
+	if server == "" {
+		server = initialServerValue(entry.Operation.Servers)
+	}
+	if !env.HasPlaceholder(server) {
+		return NewCaseEditor(entry, opts, specsDir)
+	}
+	opts.Server = standInServer
+	ed := NewCaseEditor(entry, opts, specsDir)
+	ed.serverInput.SetValue(server)
+	return ed
+}
+
 func (m Model) openRequestEditor(focusBody bool) (tea.Model, tea.Cmd) {
 	entry, ok := m.specList.Selected()
 	if !ok {
 		return m, nil
 	}
 	example := m.activeExample(entry)
-	ed := NewCaseEditor(entry, m.resolveOptions(entry, example), m.specsDir)
+	ed := newTemplateEditor(entry, m.resolveOptions(entry, example), m.specsDir)
 	ed.setSpecBaseline(m.specResolveOptions(entry, example))
 	ed.overrideKey = resultKey(entry, example)
 	if focusBody {
@@ -117,7 +134,7 @@ func (e *Editor) focusBody() {
 }
 
 func (e *Editor) resetFromSpec() {
-	fresh := NewCaseEditor(e.entry, e.specOpts, "")
+	fresh := newTemplateEditor(e.entry, e.specOpts, "")
 	e.serverInput = fresh.serverInput
 	e.paramFields = fresh.paramFields
 	e.extraParamsInput = fresh.extraParamsInput
@@ -135,7 +152,7 @@ func (e *Editor) buildOverride() (store.Override, error) {
 	switch {
 	case server == e.specServer:
 		server = ""
-	case server != "" && !isValidHTTPURL(server):
+	case server != "" && !isServerValue(server):
 		return store.Override{}, fmt.Errorf("server URL %q must be an http:// or https:// URL", server)
 	}
 

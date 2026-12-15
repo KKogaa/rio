@@ -74,6 +74,7 @@ func finderActions() []finderAction {
 		{"set server URL (s)", "server"},
 		{"open agent (a)", "agent"},
 		{"agent windows (A)", "agents"},
+		{"switch environment (E)", "env"},
 	}
 }
 
@@ -254,6 +255,8 @@ func (m Model) runFinderAction(action string) (tea.Model, tea.Cmd) {
 		return m, m.agentHandoffCmd()
 	case "agents":
 		return m.openAgentList()
+	case "env":
+		return m.openEnvView()
 	}
 	return m, nil
 }

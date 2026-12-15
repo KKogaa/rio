@@ -10,6 +10,7 @@ import (
 
 	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/KKogaa/rio/internal/store"
 	"github.com/charmbracelet/bubbles/help"
@@ -97,6 +98,9 @@ type Model struct {
 	agents           []AgentSession
 	agentList        *agentList
 	finder           *finder
+	envs             envState
+	envView          *envView
+	sentSecrets      []env.Var
 }
 
 func NewModel() Model {
@@ -309,6 +313,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.serverPrompt != nil {
 			return m.handleServerPromptKey(msg)
 		}
+		if m.envView != nil {
+			return m.handleEnvKey(msg)
+		}
 		if m.finder != nil {
 			return m.handleFinderKey(msg)
 		}
@@ -325,6 +332,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.serverPrompt.input, cmd = m.serverPrompt.input.Update(msg)
 		return m, cmd
+	}
+
+	if m.envView != nil {
+		return m.updateEnvInput(msg)
 	}
 
 	if m.finder != nil {
@@ -413,6 +424,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Send):
 		return m.triggerSend()
 
+	case key.Matches(msg, m.keys.Env):
+		return m.openEnvView()
+
 	case key.Matches(msg, m.keys.Server):
 		return m.openServerPromptKey()
 
@@ -479,9 +493,12 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 
 	example := m.activeExample(entry)
 	rKey := resultKey(entry, example)
-	req, err := entry.Operation.Resolve(m.resolveOptions(entry, example))
+	req, unknown, err := m.resolveRequest(entry, example, varsSend)
+	if len(unknown) > 0 {
+		err = &unknownVarsError{names: unknown, env: m.envs.active}
+	}
 	var missingServer *openapi.MissingServerURLError
-	if errors.As(err, &missingServer) && m.sessionServers[entry.DocLabel] == "" {
+	if errors.As(err, &missingServer) && m.sessionServers[entry.DocLabel] == "" && !hasTemplatedServer(entry.Operation) {
 		return m.openServerPrompt(entry, true)
 	}
 	if err != nil {
@@ -498,13 +515,16 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 	m.inFlight = true
 	m.activeKey = rKey
 	m.activeMethod = req.Method
-	m.activeURL = req.URL
+	preview, _, _ := m.resolveRequest(entry, example, varsPreview)
+	m.activeURL = preview.URL
 
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	m.cancelRun = cancel
 	m.syncResponseContent(true)
 
 	executor := m.executor
+	m = m.rememberSecrets()
+	mask := m.maskReplacer()
 	execCmd := func() tea.Msg {
 		defer cancel()
 		resp, execErr := executor.Execute(ctx, req)
@@ -515,7 +535,7 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 			RunID:    runID,
 			SpecKey:  rKey,
 			Response: resp,
-			Err:      execErr,
+			Err:      maskError(execErr, mask),
 		}
 	}
 
@@ -603,8 +623,13 @@ func (m *Model) syncSelectedContent(resetScroll bool) {
 	}
 
 	example := m.activeExample(entry)
-	req, resolveErr := entry.Operation.Resolve(m.resolveOptions(entry, example))
-	m.requestPane.SetContent(FormatOperationRequest(entry, example, req, resolveErr, m.requestPane.InnerWidth(), m.styles))
+	req, unknown, resolveErr := m.resolveRequest(entry, example, varsPreview)
+	content := FormatOperationRequest(entry, example, req, resolveErr, m.requestPane.InnerWidth(), m.styles)
+	if len(unknown) > 0 {
+		warning := wrapBlock("unknown variables: "+strings.Join(unknown, ", "), m.requestPane.InnerWidth())
+		content = m.styles.ErrorTitle.Render(warning) + "\n" + content
+	}
+	m.requestPane.SetContent(content)
 	if resetScroll {
 		m.requestPane.ScrollTop()
 	}
@@ -678,6 +703,9 @@ func (m Model) View() string {
 	if m.serverPrompt != nil {
 		return m.serverPromptView()
 	}
+	if m.envView != nil {
+		return m.envScreen()
+	}
 
 	header := m.renderHeader()
 	if m.finder != nil {
@@ -716,6 +744,7 @@ func (m Model) renderHeader() string {
 	} else if m.loadingSpecs {
 		meta = fmt.Sprintf("%s  loading operations...", m.specsDir)
 	}
+	meta += "  env: " + envLabel(m.envs.active)
 	if entry, ok := m.specList.Selected(); ok {
 		if srv := m.sessionServers[entry.DocLabel]; srv != "" {
 			meta += "  server override: " + srv
@@ -865,13 +894,14 @@ func Run(opts ...tea.ProgramOption) error {
 }
 
 func (m Model) agentHandoffCmd() tea.Cmd {
-	in := HandoffInput{SpecsDir: m.specsDir, Documents: m.documents}
+	in := HandoffInput{SpecsDir: m.specsDir, Documents: m.documents, Scrub: m.placeholderReplacer()}
 	selectedKey := ""
 	if entry, ok := m.specList.Selected(); ok {
 		example := m.activeExample(entry)
 		in.Selected = &entry
 		in.Example = example
-		in.Resolve = m.resolveOptions(entry, example)
+		req, _, err := m.resolveRequest(entry, example, varsHandoff)
+		in.Request, in.RequestErr = &req, err
 		in.Result = m.handoffResult(entry, example)
 		selectedKey = entry.Key()
 	}

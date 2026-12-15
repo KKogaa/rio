@@ -29,6 +29,26 @@ var migrations = []string{
 		server    TEXT NOT NULL,
 		PRIMARY KEY (project, doc_label)
 	);`,
+	`CREATE TABLE environments (
+		project TEXT NOT NULL,
+		name    TEXT NOT NULL,
+		PRIMARY KEY (project, name)
+	);
+	CREATE TABLE env_vars (
+		project  TEXT NOT NULL,
+		env_name TEXT NOT NULL,
+		key      TEXT NOT NULL,
+		value    TEXT NOT NULL,
+		secret   INTEGER NOT NULL,
+		PRIMARY KEY (project, env_name, key),
+		FOREIGN KEY (project, env_name) REFERENCES environments (project, name) ON DELETE CASCADE
+	);
+	CREATE TABLE settings (
+		project TEXT NOT NULL,
+		key     TEXT NOT NULL,
+		value   TEXT NOT NULL,
+		PRIMARY KEY (project, key)
+	);`,
 }
 
 func migrate(ctx context.Context, db *sql.DB) (err error) {

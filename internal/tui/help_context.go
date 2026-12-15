@@ -30,7 +30,7 @@ func (m Model) workbenchHelp() bindingSet {
 		{k.Find, k.Move, k.Pages, k.NextPane, k.FocusPanes},
 		{k.Send, k.Edit, k.Server, k.CaseNav, k.Cancel},
 		{k.Agent, k.Agents, k.EditBody},
-		{k.NewOp, k.Contracts, k.Reload, k.Help, k.Quit},
+		{k.NewOp, k.Env, k.Contracts, k.Reload, k.Help, k.Quit},
 	}
 	if m.focus == PaneSpecs {
 		return bindingSet{short: []key.Binding{k.Find, k.Send, k.Move, k.CaseNav, k.Edit, k.Agent, k.Help}, full: full}

@@ -28,6 +28,8 @@ type recorder struct {
 	mu   sync.Mutex
 	reqs []recordedRequest
 	srv  *httptest.Server
+	// echo answers with the request body instead of the fixed reply.
+	echo bool
 }
 
 func newRecorder(t *testing.T) *recorder {
@@ -39,7 +41,11 @@ func newRecorder(t *testing.T) *recorder {
 		r.reqs = append(r.reqs, recordedRequest{Method: req.Method, Query: req.URL.RawQuery, Headers: req.Header.Clone(), Body: string(raw)})
 		r.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		reply := []byte(`{"ok":true}`)
+		if r.echo {
+			reply = raw
+		}
+		_, _ = w.Write(reply)
 	}))
 	t.Cleanup(r.srv.Close)
 	return r

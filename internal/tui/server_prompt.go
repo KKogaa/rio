@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -29,7 +30,7 @@ func newServerPrompt(entry OperationEntry, current string, sendAfter bool) *serv
 
 func firstRelativeServer(op openapi.Operation) string {
 	for _, srv := range op.Servers {
-		if !isValidHTTPURL(srv) {
+		if !isValidHTTPURL(srv) && !isTemplateBase(srv) {
 			return srv
 		}
 	}
@@ -38,11 +39,21 @@ func firstRelativeServer(op openapi.Operation) string {
 
 func hasAbsoluteServer(op openapi.Operation) bool {
 	for _, srv := range op.Servers {
-		if isValidHTTPURL(srv) {
+		if isValidHTTPURL(srv) || isTemplateBase(srv) {
 			return true
 		}
 	}
 	return false
+}
+
+// isTemplateBase reports a server like {{baseUrl}}/v1, absolute once expanded.
+func isTemplateBase(server string) bool {
+	return strings.HasPrefix(server, "{{") || strings.Contains(server, "://{{")
+}
+
+// isServerValue accepts an http(s) URL or a template that may expand to one.
+func isServerValue(value string) bool {
+	return isValidHTTPURL(value) || env.HasPlaceholder(value)
 }
 
 func joinServerPath(base, rel string) string {
@@ -97,7 +108,7 @@ func (m Model) handleServerPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if value == "" && m.sessionServers[p.docLabel] != "" {
 			return m.clearServerOverride()
 		}
-		if !isValidHTTPURL(value) {
+		if !isServerValue(value) {
 			p.err = "server URL must start with http:// or https:// and include a host"
 			return m, nil
 		}
