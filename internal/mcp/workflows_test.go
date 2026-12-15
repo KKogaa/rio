@@ -236,7 +236,7 @@ func TestRunWorkflowHostGuard(t *testing.T) {
 	})
 	t.Run("saved server is refused without saved edits", func(t *testing.T) {
 		e := newFlowEnv(t, nil)
-		e.writeWorkflow(t, "flow", "steps:\n  - {name: login, project: PROJECT, operation: login, saved_edits: false}\n")
+		e.writeWorkflow(t, "flow", "steps:\n  - {name: login, project: PROJECT, operation: login, saved_edits: false, extract: {token: $.token}}\n")
 		if err := e.store.PutDocServer(context.Background(), e.project, "flow.yaml", e.other.URL); err != nil {
 			t.Fatal(err)
 		}
