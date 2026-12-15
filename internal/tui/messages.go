@@ -1,0 +1,25 @@
+package tui
+
+import "github.com/KKogaa/rio/internal/core"
+
+type ReloadSpecsMsg struct {
+	SelectSpecName string
+}
+
+type SpecsLoadedMsg struct {
+	Specs          []core.Spec
+	Err            error
+	SelectSpecName string
+}
+
+type RequestCompletedMsg struct {
+	RunID    uint64
+	SpecKey  string
+	Response core.Response
+	Err      error
+}
+
+type RequestCancelledMsg struct {
+	RunID   uint64
+	SpecKey string
+}
