@@ -169,7 +169,7 @@ func buildOperationContext(hc HandoffContext, in HandoffInput) HandoffContext {
 	case in.Result.Err != nil:
 		hc.Error = handoffError(in.Result.Err)
 	case in.Result.Response != nil:
-		hc.Response = handoffResponse(scrubResponse(*in.Result.Response, in.Scrub))
+		hc.Response = handoffResponse(env.ScrubResponse(*in.Result.Response, in.Scrub))
 	}
 	return hc
 }

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KKogaa/rio/internal/env"
+	"github.com/KKogaa/rio/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -23,12 +25,16 @@ type Options struct {
 	Version      string
 	ConfigPath   string
 	Logger       *slog.Logger
+	// Store holds environments and saved edits; nil means there are none.
+	Store        *store.Store
+	MinSecretLen int
 }
 
 type service struct {
 	opts Options
 	mu   sync.Mutex
 	last *SendResult
+	sent []env.Var
 }
 
 type nopWriteCloser struct{ io.Writer }

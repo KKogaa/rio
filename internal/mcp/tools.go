@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/KKogaa/rio/internal/cli"
 	"github.com/KKogaa/rio/internal/core"
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,6 +29,9 @@ type GetOperationInput struct {
 	Document  string `json:"document,omitempty" jsonschema:"OpenAPI document path relative to the served directory"`
 	Operation string `json:"operation" jsonschema:"operationId or 'METHOD /path'"`
 	Example   string `json:"example,omitempty" jsonschema:"named example to preview"`
+
+	Environment   string `json:"environment,omitempty" jsonschema:"environment whose {{var}} values fill the request; default the active one"`
+	UseSavedEdits *bool  `json:"use_saved_edits,omitempty" jsonschema:"apply the request edits saved in the rio TUI; default true"`
 }
 
 type GetOperationOutput struct {
@@ -43,6 +49,9 @@ type SendOperationInput struct {
 	Params    map[string]string `json:"params,omitempty" jsonschema:"parameter value overrides by name"`
 	Headers   map[string]string `json:"headers,omitempty" jsonschema:"request header overrides"`
 	Body      any               `json:"body,omitempty" jsonschema:"request body override: a JSON value, or a string sent raw"`
+
+	Environment   string `json:"environment,omitempty" jsonschema:"environment whose {{var}} values fill the request; default the active one"`
+	UseSavedEdits *bool  `json:"use_saved_edits,omitempty" jsonschema:"apply the request edits saved in the rio TUI; default true"`
 }
 
 type ResponseResult struct {
@@ -82,6 +91,7 @@ type SaveCaseOutput struct {
 }
 
 func (s *service) register(server *sdk.Server) {
+	sdk.AddTool(server, &sdk.Tool{Name: "list_environments", Description: "List the environments of the served directory and their variables; secret values are shown as ***."}, s.listEnvironments)
 	sdk.AddTool(server, &sdk.Tool{Name: "list_operations", Description: "List the operations of the OpenAPI documents rio serves."}, s.listOperations)
 	sdk.AddTool(server, &sdk.Tool{Name: "get_operation", Description: "Show an operation and a preview of the request rio would send. Nothing is sent."}, s.getOperation)
 	sdk.AddTool(server, &sdk.Tool{Name: "send_operation", Description: "Send the HTTP request for an operation, like 'rio send', and return the response."}, s.sendOperation)
@@ -135,18 +145,40 @@ func (s *service) getOperation(ctx context.Context, _ *sdk.CallToolRequest, in G
 	if err != nil {
 		return nil, GetOperationOutput{}, err
 	}
-	_, relPath, op, err := cli.LoadOperation(ctx, false, s.opts.Root, rel, in.Operation)
+	doc, relPath, op, err := cli.LoadOperation(ctx, false, s.opts.Root, rel, in.Operation)
 	if err != nil {
 		return nil, GetOperationOutput{}, err
 	}
-	out := GetOperationOutput{Document: relPath, Operation: op}
-	req, err := op.Resolve(openapi.ResolveOptions{Example: in.Example})
+	sess, err := s.loadSession(ctx, in.Environment)
 	if err != nil {
-		out.ResolveError = err.Error()
-		return nil, out, nil
+		return nil, GetOperationOutput{}, err
 	}
-	out.Request = &req
+	req, err := sess.build(buildInput{
+		document: relPath,
+		doc:      doc,
+		op:       op,
+		call:     openapi.ResolveOptions{Example: in.Example},
+		useSaved: useSavedEdits(in.UseSavedEdits),
+	})
+	scrub := s.scrubber(sess, req.secrets)
+	out := GetOperationOutput{Document: relPath, Operation: op}
+	if err != nil {
+		out.ResolveError = scrub.Replace(err.Error())
+	}
+	if err == nil || len(req.unknown) > 0 && req.echo.URL != "" {
+		out.Request = previewRequest(req.echo, scrub)
+	}
 	return nil, out, nil
+}
+
+func useSavedEdits(flag *bool) bool {
+	return flag == nil || *flag
+}
+
+func previewRequest(req core.Request, scrub *strings.Replacer) *core.Request {
+	clean := scrubRequest(cli.RequestSummary{URL: req.URL, Headers: req.Headers, Body: req.Body}, scrub)
+	req.URL, req.Headers, req.Body = clean.URL, clean.Headers, clean.Body
+	return &req
 }
 
 func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in SendOperationInput) (*sdk.CallToolResult, SendResult, error) {
@@ -154,11 +186,19 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err != nil {
 		return nil, SendResult{}, err
 	}
-	prepared, err := cli.PrepareSend(ctx, false, cli.SendInput{
-		Dir:      s.opts.Root,
-		Document: rel,
-		Selector: in.Operation,
-		Resolve: openapi.ResolveOptions{
+	doc, relPath, op, err := cli.LoadOperation(ctx, false, s.opts.Root, rel, in.Operation)
+	if err != nil {
+		return nil, SendResult{}, err
+	}
+	sess, err := s.loadSession(ctx, in.Environment)
+	if err != nil {
+		return nil, SendResult{}, err
+	}
+	req, err := sess.build(buildInput{
+		document: relPath,
+		doc:      doc,
+		op:       op,
+		call: openapi.ResolveOptions{
 			Server:  in.Server,
 			Example: in.Example,
 			Params:  in.Params,
@@ -166,47 +206,57 @@ func (s *service) sendOperation(ctx context.Context, _ *sdk.CallToolRequest, in 
 			Body:    in.Body,
 			HasBody: in.Body != nil,
 		},
+		useSaved: useSavedEdits(in.UseSavedEdits),
 	})
+	scrub := s.scrubber(sess, req.secrets)
 	if err != nil {
-		return nil, SendResult{}, err
+		return nil, SendResult{}, scrubError(err, scrub)
 	}
-
-	docHosts := allowedHosts(prepared.Document, prepared.Operation)
-	if err := checkHost(prepared.Request.URL, docHosts, s.opts.AllowedHosts, s.opts.ConfigPath); err != nil {
-		return nil, SendResult{}, err
-	}
-
-	client := &http.Client{
-		Timeout:   s.opts.Timeout,
-		Transport: s.opts.Transport,
-		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-			return checkHost(req.URL.String(), docHosts, s.opts.AllowedHosts, s.opts.ConfigPath)
-		},
-	}
-	resp, err := core.NewHTTPExecutorWithClient(client).Execute(ctx, prepared.Request)
+	s.rememberSecrets(req.secrets)
+	resp, err := s.execute(ctx, req.send, allowedHosts(doc, op, sess.varMap(false)))
 	if err != nil {
-		return nil, SendResult{}, cli.FromRequestError(false, err)
+		return nil, SendResult{}, scrubError(err, scrub)
 	}
 
-	summary := cli.BuildSendOutput(prepared, resp)
+	bodyBytes := len(resp.RawBody)
+	resp = env.ScrubResponse(resp, scrub)
+	summary := cli.BuildSendOutput(cli.PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req.echo}, resp)
 	body, truncated := truncateBody(resp.RawBody, s.opts.MaxBodyBytes)
 	result := SendResult{
-		Request: summary.Request,
+		Request: scrubRequest(summary.Request, scrub),
 		Response: ResponseResult{
 			StatusCode:    resp.StatusCode,
-			Status:        resp.Status,
-			Headers:       summary.Response.Headers,
-			ContentType:   resp.ContentType,
+			Status:        scrub.Replace(resp.Status),
+			Headers:       scrubHeader(summary.Response.Headers, scrub),
+			ContentType:   scrub.Replace(resp.ContentType),
 			DurationMS:    summary.Response.DurationMS,
 			Body:          body,
 			BodyTruncated: truncated,
-			BodyBytes:     len(resp.RawBody),
+			BodyBytes:     bodyBytes,
 		},
 	}
 	s.mu.Lock()
 	s.last = &result
 	s.mu.Unlock()
 	return nil, result, nil
+}
+
+func (s *service) execute(ctx context.Context, req core.Request, docHosts []string) (core.Response, error) {
+	if err := checkHost(req.URL, docHosts, s.opts.AllowedHosts, s.opts.ConfigPath); err != nil {
+		return core.Response{}, err
+	}
+	client := &http.Client{
+		Timeout:   s.opts.Timeout,
+		Transport: s.opts.Transport,
+		CheckRedirect: func(next *http.Request, _ []*http.Request) error {
+			return checkHost(next.URL.String(), docHosts, s.opts.AllowedHosts, s.opts.ConfigPath)
+		},
+	}
+	resp, err := core.NewHTTPExecutorWithClient(client).Execute(ctx, req)
+	if err != nil {
+		return core.Response{}, cli.FromRequestError(false, err)
+	}
+	return resp, nil
 }
 
 func (s *service) getLastResponse(context.Context, *sdk.CallToolRequest, GetLastResponseInput) (*sdk.CallToolResult, SendResult, error) {
@@ -223,13 +273,15 @@ func (s *service) saveCase(ctx context.Context, _ *sdk.CallToolRequest, in SaveC
 	if err != nil {
 		return nil, SaveCaseOutput{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, _, op, err := cli.LoadOperation(ctx, false, s.opts.Root, rel, in.Operation)
+	doc, _, op, err := cli.LoadOperation(ctx, false, s.opts.Root, rel, in.Operation)
 	if err != nil {
 		return nil, SaveCaseOutput{}, err
 	}
+	if err := s.checkSavedServer(ctx, doc, op, in.Server); err != nil {
+		return nil, SaveCaseOutput{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	docPath := filepath.Join(s.opts.Root, filepath.FromSlash(rel))
 	written, err := openapi.SaveCaseOwned(ctx, docPath, op, openapi.CaseSpec{
 		Name:      in.Name,
@@ -252,4 +304,25 @@ func (s *service) saveCase(ctx context.Context, _ *sdk.CallToolRequest, in SaveC
 		Case:      in.Name,
 		Companion: written != docPath,
 	}, nil
+}
+
+// checkSavedServer keeps a saved case from adding a host that sends would refuse,
+// which would otherwise let a call reach any host with the environment's secrets.
+func (s *service) checkSavedServer(ctx context.Context, doc *openapi.Document, op openapi.Operation, server string) error {
+	if server == "" || slices.Contains(slices.Concat(doc.Servers, op.Servers), server) {
+		return nil
+	}
+	sess, err := s.loadSession(ctx, "")
+	if err != nil {
+		return err
+	}
+	vars := sess.varMap(false)
+	expanded, unknown := env.Expand(server, vars)
+	if len(unknown) > 0 {
+		return fmt.Errorf("unknown variables in server: %s", strings.Join(unknown, ", "))
+	}
+	if err := checkHost(expanded, allowedHosts(doc, op, vars), s.opts.AllowedHosts, s.opts.ConfigPath); err != nil {
+		return scrubError(err, s.scrubber(sess, nil))
+	}
+	return nil
 }

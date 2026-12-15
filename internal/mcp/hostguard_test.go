@@ -69,7 +69,7 @@ paths:
 	if err != nil {
 		t.Fatal(err)
 	}
-	hosts := allowedHosts(doc, op)
+	hosts := allowedHosts(doc, op, nil)
 	if len(hosts) == 0 || hosts[0] != "sw.test:8443" {
 		t.Fatalf("hosts = %v, want sw.test:8443", hosts)
 	}

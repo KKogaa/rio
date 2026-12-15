@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
 )
 
@@ -22,10 +23,15 @@ func (e *HostNotAllowedError) Error() string {
 	)
 }
 
-func allowedHosts(doc *openapi.Document, op openapi.Operation) []string {
+// allowedHosts are the hosts of the document's servers, templated ones filled from vars.
+func allowedHosts(doc *openapi.Document, op openapi.Operation, vars map[string]string) []string {
 	var hosts []string
 	for _, raw := range slices.Concat(doc.Servers, op.Servers) {
-		u, err := url.Parse(raw)
+		expanded, unknown := env.Expand(raw, vars)
+		if len(unknown) > 0 {
+			continue
+		}
+		u, err := url.Parse(expanded)
 		if err != nil || u.Host == "" {
 			continue
 		}

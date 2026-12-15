@@ -13,17 +13,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func applyOverride(o store.Override, opts openapi.ResolveOptions) openapi.ResolveOptions {
-	if o.Server != "" {
-		opts.Server = o.Server
-	}
-	opts.Params = o.Params
-	opts.Headers = o.Headers
-	opts.Body = o.Body
-	opts.HasBody = o.HasBody
-	return opts
-}
-
 func (m Model) overrideFor(entry OperationEntry, example string) (store.Override, bool) {
 	o, ok := m.overrides[resultKey(entry, example)]
 	return o, ok
@@ -54,7 +43,7 @@ func newTemplateEditor(entry OperationEntry, opts openapi.ResolveOptions, specsD
 	if !env.HasPlaceholder(server) {
 		return NewCaseEditor(entry, opts, specsDir)
 	}
-	opts.Server = standInServer
+	opts.Server = env.StandInServer
 	ed := NewCaseEditor(entry, opts, specsDir)
 	ed.serverInput.SetValue(server)
 	return ed
