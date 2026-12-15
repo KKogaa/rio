@@ -25,8 +25,8 @@ func parsePath(path string) ([]segment, error) {
 		return nil, fmt.Errorf("path %q must start with $", path)
 	}
 	var segments []segment
-	rest := path[1:]
-	for rest != "" {
+	for offset, width := 1, 0; offset < len(path); offset += width {
+		rest := path[offset:]
 		m := segmentPattern.FindStringSubmatch(rest)
 		if m == nil {
 			return nil, fmt.Errorf("path %q: unsupported syntax at %q", path, rest)
@@ -36,7 +36,7 @@ func parsePath(path string) ([]segment, error) {
 			return nil, fmt.Errorf("path %q: %w", path, err)
 		}
 		segments = append(segments, s)
-		rest = rest[len(m[0]):]
+		width = len(m[0])
 	}
 	return segments, nil
 }

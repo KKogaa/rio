@@ -100,6 +100,10 @@ func decode(data []byte) (Workflow, error) {
 	if err := yaml.Unmarshal(data, &keys); err != nil {
 		return Workflow{}, err
 	}
+	// yaml.v3 drops null items from a struct slice but keeps them here.
+	if len(keys.Steps) != len(w.Steps) {
+		return Workflow{}, errors.New("steps has an empty item")
+	}
 	for i, step := range keys.Steps {
 		_, w.Steps[i].HasBody = step["body"]
 	}
@@ -139,16 +143,21 @@ func (w Workflow) Validate() error {
 	}
 	seen := map[string]bool{}
 	for i, step := range w.Steps {
-		label := fmt.Sprintf("step %d (%q)", i+1, step.Name)
-		if seen[step.Name] {
-			problems = append(problems, fmt.Errorf("%s: duplicate step name", label))
-		}
+		problems = append(problems, step.labeledProblems(i, seen[step.Name])...)
 		seen[step.Name] = true
-		for _, err := range step.problems() {
-			problems = append(problems, fmt.Errorf("%s: %w", label, err))
-		}
 	}
 	return errors.Join(problems...)
+}
+
+func (s Step) labeledProblems(index int, duplicate bool) []error {
+	problems := s.problems()
+	if duplicate {
+		problems = append(problems, errors.New("duplicate step name"))
+	}
+	for i, err := range problems {
+		problems[i] = fmt.Errorf("step %d (%q): %w", index+1, s.Name, err)
+	}
+	return problems
 }
 
 var wholePlaceholder = regexp.MustCompile(`^\{\{[^{}]*\}\}$`)

@@ -114,6 +114,8 @@ func TestParseRejects(t *testing.T) {
 	}
 	cases := map[string]struct{ doc, want string }{
 		"empty":             {"", "empty file"},
+		"empty step item":   {step("  -\n"), "steps has an empty item"},
+		"only empty step":   {"name: w\nsteps:\n  -\n", "steps has an empty item"},
 		"two documents":     {step("") + "---\nname: x\n", "exactly one workflow"},
 		"unknown field":     {step("    retries: 2\n"), "retries"},
 		"bad name":          {"name: Bad Name\nsteps: [{name: a, project: p, operation: o}]", "invalid workflow name"},

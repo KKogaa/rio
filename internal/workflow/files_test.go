@@ -135,3 +135,33 @@ func TestDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveNeverChangesAValue(t *testing.T) {
+	cases := map[string]struct {
+		body  any
+		saves bool
+	}{
+		"multiline":       {body: "{\n  \"a\": 1\n}\n", saves: true},
+		"only newline":    {body: "\n"},
+		"leading newline": {body: "\n  x\ny"},
+		"merge key":       {body: map[string]any{"<<": "x"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			w := workflow.Scaffold("demo", "/p", "op", "")
+			w.Steps[0].Body, w.Steps[0].HasBody = tc.body, true
+			_, err := workflow.Save(t.Context(), dir, w)
+			got, loadErr := workflow.Load(t.Context(), dir, "demo")
+			if !tc.saves {
+				if err == nil || loadErr == nil {
+					t.Fatalf("Save = %v, file written = %v", err, loadErr == nil)
+				}
+				return
+			}
+			if err != nil || loadErr != nil || !reflect.DeepEqual(got.Steps[0].Body, tc.body) {
+				t.Fatalf("Save = %v, Load = %v, body %q", err, loadErr, got.Steps[0].Body)
+			}
+		})
+	}
+}

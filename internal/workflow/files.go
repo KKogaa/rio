@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/store"
 )
 
@@ -135,7 +136,7 @@ func Save(ctx context.Context, dir string, w Workflow) (string, error) {
 	if err := w.Validate(); err != nil {
 		return "", fmt.Errorf("save workflow %q: %w", w.Name, err)
 	}
-	data, err := encode(w)
+	data, err := encodeFaithfully(w)
 	if err != nil {
 		return "", fmt.Errorf("save workflow %q: %w", w.Name, err)
 	}
@@ -144,6 +145,41 @@ func Save(ctx context.Context, dir string, w Workflow) (string, error) {
 		return "", fmt.Errorf("save workflow %q: %w", w.Name, err)
 	}
 	return path, nil
+}
+
+// encodeFaithfully refuses values that yaml.v3 writes but reads back differently,
+// such as a string with a leading newline or a "<<" map key.
+func encodeFaithfully(w Workflow) ([]byte, error) {
+	data, err := encode(w)
+	if err != nil {
+		return nil, err
+	}
+	reread, err := decode(data)
+	if err != nil {
+		return nil, fmt.Errorf("a value cannot be stored as YAML: %w", err)
+	}
+	same, err := sameContent(w, reread)
+	if err != nil {
+		return nil, err
+	}
+	if !same {
+		return nil, errors.New("a value cannot be stored as YAML without changing it")
+	}
+	return data, nil
+}
+
+// sameContent compares as JSON, which treats nil and empty collections alike.
+func sameContent(a, b Workflow) (bool, error) {
+	a.Path, b.Path = "", ""
+	left, err := env.EncodeJSON(a)
+	if err != nil {
+		return false, fmt.Errorf("compare workflows: %w", err)
+	}
+	right, err := env.EncodeJSON(b)
+	if err != nil {
+		return false, fmt.Errorf("compare workflows: %w", err)
+	}
+	return left == right, nil
 }
 
 func encode(w Workflow) ([]byte, error) {
