@@ -278,15 +278,16 @@ func (l *SpecList) clampViewport() {
 
 	rows := l.visibleRows()
 	selectedRow := l.opToRow[l.selected]
+	lastSelectedRow := selectedRow + len(l.items[l.selected].Operation.Examples)
 
+	if lastSelectedRow >= l.offset+rows {
+		l.offset = lastSelectedRow - rows + 1
+	}
 	if selectedRow < l.offset {
 		l.offset = selectedRow
 	}
 	if selectedRow > 0 && l.rows[selectedRow-1].isHeader && selectedRow-1 < l.offset {
 		l.offset = selectedRow - 1
-	}
-	if selectedRow >= l.offset+rows {
-		l.offset = selectedRow - rows + 1
 	}
 
 	maxOffset := max(len(l.rows)-rows, 0)

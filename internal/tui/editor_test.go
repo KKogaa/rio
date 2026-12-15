@@ -44,17 +44,34 @@ func clearTextArea(m tui.Model, chars int) tui.Model {
 	return m
 }
 
+const maxDrainSteps = 16
+
 func drainCmds(m tui.Model, cmd tea.Cmd) tui.Model {
-	for cmd != nil {
-		msgs := runBatchCmds(cmd)
-		cmd = nil
-		for _, msg := range msgs {
-			var next tea.Model
-			next, cmd = m.Update(msg)
-			m = next.(tui.Model)
+	for range maxDrainSteps {
+		if cmd == nil {
+			return m
 		}
+		m, cmd = applyBatchMsgs(m, runBatchCmds(cmd))
 	}
 	return m
+}
+
+func applyBatchMsgs(m tui.Model, msgs []tea.Msg) (tui.Model, tea.Cmd) {
+	followUps := make([]tea.Cmd, 0, len(msgs))
+	for _, msg := range msgs {
+		next, nextCmd := m.Update(msg)
+		m = next.(tui.Model)
+		if nextCmd != nil {
+			followUps = append(followUps, nextCmd)
+		}
+	}
+	if len(followUps) == 0 {
+		return m, nil
+	}
+	if len(followUps) == 1 {
+		return m, followUps[0]
+	}
+	return m, tea.Batch(followUps...)
 }
 
 func ownedPetstoreYAML(serverURL string) string {
