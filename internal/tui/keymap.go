@@ -18,6 +18,7 @@ type KeyMap struct {
 	FocusRequest  key.Binding
 	FocusResponse key.Binding
 	Cancel        key.Binding
+	Contracts     key.Binding
 	Reload        key.Binding
 	Help          key.Binding
 	Quit          key.Binding
@@ -85,6 +86,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("esc"),
 			key.WithHelp("esc", "cancel"),
 		),
+		Contracts: key.NewBinding(
+			key.WithKeys("c"),
+			key.WithHelp("c", "contracts"),
+		),
 		Reload: key.NewBinding(
 			key.WithKeys("R"),
 			key.WithHelp("R", "reload"),
@@ -102,14 +107,14 @@ func DefaultKeyMap() KeyMap {
 
 func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{
-		k.Up, k.Down, k.Send, k.Edit, k.NewOp, k.NextExample, k.NextPane, k.Help, k.Quit,
+		k.Up, k.Down, k.Send, k.Edit, k.NewOp, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
 	}
 }
 
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown},
-		{k.Send, k.Edit, k.NewOp, k.Cancel},
+		{k.Send, k.Edit, k.NewOp, k.Contracts, k.Cancel},
 		{k.PrevExample, k.NextExample, k.Reload, k.NextPane},
 		{k.PrevPane, k.FocusSpecs, k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
 	}

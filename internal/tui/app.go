@@ -53,9 +53,14 @@ type specResult struct {
 }
 
 type Model struct {
+	cfg              config.Config
 	executor         core.Executor
+	detector         ContractDetector
+	caseGenerator    CaseGenerator
 	specsDir         string
 	timeout          time.Duration
+	activeView       viewMode
+	contractsView    contractsView
 	specList         SpecList
 	requestPane      DetailPane
 	responsePane     DetailPane
@@ -86,6 +91,7 @@ func NewModel() Model {
 		}
 	}
 	return NewModelWith(
+		WithConfig(cfg),
 		WithExecutor(core.NewHTTPExecutor(cfg.Timeout)),
 		WithSpecsDir(cfg.SpecsDir),
 		WithTimeout(cfg.Timeout),
@@ -98,6 +104,7 @@ func NewModelWith(opts ...Option) Model {
 	sp.Spinner = spinner.MiniDot
 
 	m := Model{
+		cfg:              cfg,
 		specsDir:         cfg.SpecsDir,
 		timeout:          cfg.Timeout,
 		requestPane:      NewDetailPane("2 Request"),
@@ -120,7 +127,14 @@ func NewModelWith(opts ...Option) Model {
 	if m.executor == nil {
 		m.executor = core.NewHTTPExecutor(m.timeout)
 	}
+	if m.detector == nil {
+		m.detector = newRegistryContractDetector(m.cfg, m.specsDir)
+	}
+	if m.caseGenerator == nil {
+		m.caseGenerator = newServiceCaseGenerator(m.cfg, m.specsDir)
+	}
 
+	m.contractsView = newContractsView(m.cfg)
 	m.specList = NewSpecList(m.specsDir)
 	return m
 }
@@ -184,6 +198,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.applyLayout(msg.Width, msg.Height)
+		m.contractsView.SetSize(msg.Width, msg.Height)
 		return m, nil
 
 	case ReloadSpecsMsg:
@@ -228,18 +243,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case OperationAddedMsg:
 		return m.handleOperationAdded(msg)
 
+	case ContractsDetectedMsg, DetectCancelledMsg, GenerateCompletedMsg, GenerateCancelledMsg:
+		return m.handleContractsMsg(msg)
+
 	case spinner.TickMsg:
-		if !m.inFlight {
+		if !m.inFlight && !m.contractsView.Busy() {
 			return m, nil
 		}
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
-		m.syncResponseContent(false)
+		if m.inFlight {
+			m.syncResponseContent(false)
+		}
 		return m, cmd
 
 	case tea.KeyMsg:
 		if m.editor != nil {
 			return m.handleEditorKey(msg)
+		}
+		if m.activeView == viewContracts {
+			return m.handleContractsKey(msg)
 		}
 		return m.handleKey(msg)
 	}
@@ -255,6 +278,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		m.cancelActiveRun()
+		m.contractsView.Cancel()
 		m.quitting = true
 		return m, tea.Quit
 
@@ -304,6 +328,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.layout.Width > 0 && m.layout.Height > 0 {
 			m.applyLayout(m.layout.Width, m.layout.Height)
 		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.Contracts):
+		m.openContractsView()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Reload):
@@ -547,6 +575,9 @@ func (m Model) View() string {
 			"rio — terminal too small (%dx%d)\nMinimum size: %dx%d. Resize terminal or press q to quit.\n",
 			m.layout.Width, m.layout.Height, MinTerminalWidth, MinTerminalHeight,
 		)
+	}
+	if m.activeView == viewContracts {
+		return m.contractsView.View(m.layout, m.specsDir, m.spinner.View(), m.styles)
 	}
 
 	header := m.renderHeader()
