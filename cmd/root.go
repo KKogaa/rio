@@ -9,6 +9,7 @@ import (
 	"github.com/KKogaa/rio/cmd/completion"
 	"github.com/KKogaa/rio/cmd/create"
 	"github.com/KKogaa/rio/cmd/detect"
+	"github.com/KKogaa/rio/cmd/generate"
 	"github.com/KKogaa/rio/cmd/list"
 	"github.com/KKogaa/rio/cmd/send"
 	skillscmd "github.com/KKogaa/rio/cmd/skills"
@@ -45,6 +46,7 @@ func NewRootCmd(isTTY func() bool, runTUI func() error) *cobra.Command {
 	root.AddCommand(completion.CompletionCmd)
 	root.AddCommand(skillscmd.NewSkillsCmd())
 	root.AddCommand(detect.DetectCmd)
+	root.AddCommand(generate.GenerateCmd)
 	root.AddCommand(agentscmd.NewAgentsCmd())
 
 	return root
