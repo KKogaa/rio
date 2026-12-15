@@ -27,6 +27,15 @@ func (s *Store) DocServers(ctx context.Context, project string) (out map[string]
 	return out, rows.Err()
 }
 
+// DeleteDocServer removes a document's server override, if there is one.
+func (s *Store) DeleteDocServer(ctx context.Context, project, docLabel string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM doc_servers WHERE project = ? AND doc_label = ?", project, docLabel)
+	if err != nil {
+		return fmt.Errorf("delete server override: %w", err)
+	}
+	return nil
+}
+
 // PutDocServer inserts or replaces a document's server override.
 func (s *Store) PutDocServer(ctx context.Context, project, docLabel, server string) error {
 	_, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO doc_servers (project, doc_label, server) VALUES (?, ?, ?)",

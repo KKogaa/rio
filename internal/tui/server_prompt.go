@@ -94,6 +94,9 @@ func (m Model) handleServerPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyEnter:
 		value := strings.TrimSpace(p.input.Value())
+		if value == "" && m.sessionServers[p.docLabel] != "" {
+			return m.clearServerOverride()
+		}
 		if !isValidHTTPURL(value) {
 			p.err = "server URL must start with http:// or https:// and include a host"
 			return m, nil
@@ -115,12 +118,20 @@ func (m Model) handleServerPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m Model) clearServerOverride() (tea.Model, tea.Cmd) {
+	docLabel := m.serverPrompt.docLabel
+	delete(m.sessionServers, docLabel)
+	m.serverPrompt = nil
+	m.syncSelectedContent(false)
+	return m, m.deleteServerCmd(docLabel)
+}
+
 func (m Model) serverPromptView() string {
 	p := m.serverPrompt
 	var b strings.Builder
 	b.WriteString(m.styles.PaneTitleFocus.Render("Server URL"))
 	b.WriteString("\n\n")
-	b.WriteString(m.styles.Muted.Render("Saved for this document in rio's local store. Never written to the OpenAPI file."))
+	b.WriteString(m.styles.Muted.Render("Saved for this document in rio's local store. Never written to the OpenAPI file. Submit empty to remove it."))
 	b.WriteString("\n\n")
 	b.WriteString(p.input.View())
 	b.WriteString("\n")

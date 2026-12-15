@@ -83,6 +83,12 @@ func (m Model) deleteOverrideCmd(opKey, caseName string) tea.Cmd {
 	})
 }
 
+func (m Model) deleteServerCmd(docLabel string) tea.Cmd {
+	return m.writeStoreCmd(func(ctx context.Context, st *store.Store, project string) error {
+		return st.DeleteDocServer(ctx, project, docLabel)
+	})
+}
+
 func (m Model) saveServerCmd(docLabel, server string) tea.Cmd {
 	return m.writeStoreCmd(func(ctx context.Context, st *store.Store, project string) error {
 		return st.PutDocServer(ctx, project, docLabel, server)
@@ -95,25 +101,25 @@ func (m Model) handleStoreLoaded(msg storeLoadedMsg) (tea.Model, tea.Cmd) {
 		m.setStatus("could not load saved edits: "+msg.err.Error(), true)
 		return m, nil
 	}
-	for _, o := range msg.overrides {
-		m.restoreOverride(o)
-	}
-	for label, server := range msg.servers {
-		m.restoreServer(label, server)
-	}
+	m.restoreOverrides(msg.overrides)
+	m.restoreServers(msg.servers)
 	m.syncSelectedContent(false)
 	return m, nil
 }
 
-func (m Model) restoreOverride(o store.Override) {
-	k := overrideKey(o.OpKey, o.Case)
-	if _, ok := m.overrides[k]; !ok {
-		m.overrides[k] = o
+func (m Model) restoreOverrides(saved []store.Override) {
+	for _, o := range saved {
+		k := overrideKey(o.OpKey, o.Case)
+		if _, ok := m.overrides[k]; !ok {
+			m.overrides[k] = o
+		}
 	}
 }
 
-func (m Model) restoreServer(docLabel, server string) {
-	if _, ok := m.sessionServers[docLabel]; !ok {
-		m.sessionServers[docLabel] = server
+func (m Model) restoreServers(saved map[string]string) {
+	for docLabel, server := range saved {
+		if _, ok := m.sessionServers[docLabel]; !ok {
+			m.sessionServers[docLabel] = server
+		}
 	}
 }

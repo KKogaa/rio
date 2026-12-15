@@ -103,6 +103,28 @@ func TestServerOverridePersistsAcrossRestart(t *testing.T) {
 	rec.last(t)
 }
 
+func TestEmptyServerRemovesPersistedOverride(t *testing.T) {
+	rec := newRecorder(t)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "api.yaml", noServerDoc)
+	db := filepath.Join(t.TempDir(), "rio.db")
+
+	m, quit := startRio(t, dir, db)
+	m = pressR(m, 's')
+	m = typeText(m, rec.srv.URL)
+	m = pressDrain(m, tea.KeyEnter)
+	m = pressR(m, 's')
+	m = clearSingleInput(m)
+	pressDrain(m, tea.KeyEnter)
+	quit()
+
+	m, quit = startRio(t, dir, db)
+	defer quit()
+	if strings.Contains(m.View(), "server override") {
+		t.Fatalf("removed override came back:\n%s", m.View())
+	}
+}
+
 func TestUnopenableStoreKeepsRunningAndSaysEditsWontPersist(t *testing.T) {
 	rec := newRecorder(t)
 	dir := t.TempDir()
