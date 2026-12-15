@@ -21,8 +21,8 @@ type StreamRunner interface {
 
 var _ StreamRunner = (*ExecRunner)(nil)
 
-// Stream delivers events as the harness emits them. Consumers must drain
-// Events() or call Wait().
+// Stream delivers events as the harness emits them. A consumer that stops
+// reading must cancel the context; the stream then drops undelivered events.
 type Stream struct {
 	events chan Event
 	done   chan struct{}
@@ -144,7 +144,7 @@ func (s *Stream) run(ctx context.Context, r *ExecRunner, spec CommandSpec, binar
 				adapterErr = &ev
 				continue
 			}
-			s.events <- ev
+			s.send(runCtx, ev)
 		}
 	}
 
@@ -164,10 +164,22 @@ func (s *Stream) run(ctx context.Context, r *ExecRunner, spec CommandSpec, binar
 		if adapterErr != nil && adapterErr.Text != "" {
 			text = text + ": " + adapterErr.Text
 		}
-		s.events <- Event{Kind: EventError, Text: text, SessionID: session}
+		s.send(ctx, Event{Kind: EventError, Text: text, SessionID: session})
 		return
 	}
-	s.events <- Event{Kind: EventFinal, Text: output, SessionID: session}
+	s.send(ctx, Event{Kind: EventFinal, Text: output, SessionID: session})
+}
+
+func (s *Stream) send(ctx context.Context, ev Event) {
+	select {
+	case s.events <- ev:
+		return
+	default:
+	}
+	select {
+	case s.events <- ev:
+	case <-ctx.Done():
+	}
 }
 
 func replaySource(exec ExecFunc) lineSource {

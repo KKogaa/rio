@@ -308,6 +308,38 @@ func TestAdaptersSurviveMalformedLines(t *testing.T) {
 	}
 }
 
+func TestStreamClosesWhenConsumerStopsReading(t *testing.T) {
+	h := helperHarness(t, "", "claude.jsonl", "replay")
+	r := NewExecRunner(h, RunnerOptions{
+		LookPath: func(s string) (string, error) { return s, nil },
+		ExecFunc: func(context.Context, CommandSpec) (CommandOutput, error) {
+			return CommandOutput{Stdout: strings.Repeat("line\n", 500)}, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := r.Stream(ctx, "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case <-s.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream goroutine blocked on an unread channel after cancel")
+	}
+}
+
+func TestEventSummaryStripsControlCharacters(t *testing.T) {
+	ev := Event{Kind: EventText, Text: "a\x1b[31mred\x07\x00b"}
+	got := ev.Summary(0)
+	if strings.ContainsAny(got, "\x1b\x07\x00") {
+		t.Fatalf("summary kept control characters: %q", got)
+	}
+	if got != "a [31mred b" {
+		t.Fatalf("summary = %q", got)
+	}
+}
+
 func TestEventSummary(t *testing.T) {
 	tests := []struct {
 		ev   Event

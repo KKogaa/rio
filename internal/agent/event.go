@@ -1,6 +1,9 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 type EventKind string
 
@@ -52,7 +55,16 @@ func (e Event) Summary(maxRunes int) string {
 	default:
 		line = e.Text
 	}
-	return truncateRunes(strings.Join(strings.Fields(line), " "), maxRunes)
+	return truncateRunes(strings.Join(strings.Fields(stripControl(line)), " "), maxRunes)
+}
+
+func stripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 func (e Event) toolResultSummary() string {
