@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -532,9 +533,7 @@ func (p *specParser) synthesizeAllOf(subSchemas []any, depth int) any {
 	for _, sub := range subSchemas {
 		val := p.synthesizeSchema(sub, depth)
 		if obj, ok := val.(map[string]any); ok {
-			for k, v := range obj {
-				merged[k] = v
-			}
+			maps.Copy(merged, obj)
 			continue
 		}
 		if fallback == nil && val != nil {

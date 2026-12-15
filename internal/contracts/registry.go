@@ -2,12 +2,15 @@ package contracts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 )
 
 const SourceFiles = "files"
+
+var ErrUnknownSource = errors.New("unknown contract source")
 
 type Registry struct {
 	detectors map[string]Detector
@@ -64,7 +67,8 @@ func (r *Registry) Detect(ctx context.Context, source, target string) (DetectRes
 	detector, ok := r.Get(name)
 	if !ok {
 		return DetectResult{}, fmt.Errorf(
-			"unknown contract source %q (available: %s)",
+			"%w %q (available: %s)",
+			ErrUnknownSource,
 			source,
 			strings.Join(r.Sources(), ", "),
 		)

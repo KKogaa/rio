@@ -2,7 +2,7 @@ package contracts_test
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"testing"
 
 	"github.com/KKogaa/rio/internal/contracts"
@@ -42,8 +42,8 @@ func TestRegistryRegisterLookupAndDispatch(t *testing.T) {
 		t.Fatalf("unexpected url detection result: %+v", res)
 	}
 
-	if _, err := reg.Detect(context.Background(), "nonexistent", "."); err == nil || !strings.Contains(err.Error(), "unknown contract source") {
-		t.Fatalf("expected unknown source error, got %v", err)
+	if _, err := reg.Detect(context.Background(), "nonexistent", "."); !errors.Is(err, contracts.ErrUnknownSource) {
+		t.Fatalf("expected ErrUnknownSource, got %v", err)
 	}
 }
 

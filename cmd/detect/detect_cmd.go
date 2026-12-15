@@ -97,7 +97,7 @@ func classifyDetectError(jsonOutput bool, err error) *cli.CommandError {
 	if errors.As(err, &parseErr) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidSpec, err.Error(), err)
 	}
-	if strings.Contains(err.Error(), "unknown contract source") {
+	if errors.Is(err, contracts.ErrUnknownSource) {
 		return cli.NewCommandError(jsonOutput, cli.ErrKindInvalidArgument, err.Error(), err)
 	}
 	return cli.NewCommandError(jsonOutput, cli.ErrKindIO, err.Error(), err)
