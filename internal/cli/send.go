@@ -33,7 +33,6 @@ type ResponseSummary struct {
 	DurationMS  int64       `json:"duration_ms"`
 }
 
-// SendInput selects an operation and how to resolve it.
 type SendInput struct {
 	Dir      string
 	Document string
@@ -41,7 +40,6 @@ type SendInput struct {
 	Resolve  openapi.ResolveOptions
 }
 
-// PreparedSend is a loaded document and operation with its resolved request.
 type PreparedSend struct {
 	Document  *openapi.Document
 	RelPath   string
@@ -49,7 +47,6 @@ type PreparedSend struct {
 	Request   core.Request
 }
 
-// LoadOperation loads the document under dir and selects the operation.
 func LoadOperation(ctx context.Context, jsonMode bool, dir, document, selector string) (*openapi.Document, string, openapi.Operation, error) {
 	doc, relPath, err := LoadDocument(ctx, dir, document)
 	if err != nil {
@@ -62,7 +59,6 @@ func LoadOperation(ctx context.Context, jsonMode bool, dir, document, selector s
 	return doc, relPath, op, nil
 }
 
-// PrepareSend loads the operation and resolves it into a request.
 func PrepareSend(ctx context.Context, jsonMode bool, in SendInput) (PreparedSend, error) {
 	doc, relPath, op, err := LoadOperation(ctx, jsonMode, in.Dir, in.Document, in.Selector)
 	if err != nil {
@@ -75,7 +71,6 @@ func PrepareSend(ctx context.Context, jsonMode bool, in SendInput) (PreparedSend
 	return PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: req}, nil
 }
 
-// BuildSendOutput summarizes a prepared request and its response.
 func BuildSendOutput(p PreparedSend, resp core.Response) SendOutput {
 	headers := resp.Headers
 	if headers == nil {

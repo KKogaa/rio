@@ -11,7 +11,6 @@ import (
 	"github.com/KKogaa/rio/internal/openapi"
 )
 
-// ClassifyLoadError maps a document load failure to a CommandError.
 func ClassifyLoadError(jsonOutput bool, docPath string, err error) *CommandError {
 	kind := ErrKindIO
 	var parseErr *contracts.ParseError

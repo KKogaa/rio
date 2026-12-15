@@ -36,7 +36,7 @@ type frame struct {
 	Error   json.RawMessage `json:"error"`
 }
 
-func runMCP(t *testing.T, args []string, requests []string, wantFrames int) ([]frame, string, string) {
+func runMCP(t *testing.T, args []string, requests []string, wantIDs ...string) ([]frame, string, string) {
 	t.Helper()
 	root := cmd.NewRootCmd(func() bool { return false }, func() error { return nil })
 	inR, inW := io.Pipe()
@@ -64,6 +64,7 @@ func runMCP(t *testing.T, args []string, requests []string, wantFrames int) ([]f
 	sc := bufio.NewScanner(outR)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	closed := false
+	seen := map[string]bool{}
 	for sc.Scan() {
 		raw.WriteString(sc.Text() + "\n")
 		var f frame
@@ -71,7 +72,8 @@ func runMCP(t *testing.T, args []string, requests []string, wantFrames int) ([]f
 			t.Fatalf("stdout line is not a JSON-RPC 2.0 frame: %q (%v)", sc.Text(), err)
 		}
 		frames = append(frames, f)
-		if len(frames) >= wantFrames && !closed {
+		seen[string(f.ID)] = true
+		if !closed && allSeen(seen, wantIDs) {
 			closed = true
 			_ = inW.Close()
 		}
@@ -80,6 +82,15 @@ func runMCP(t *testing.T, args []string, requests []string, wantFrames int) ([]f
 		t.Fatalf("Execute: %v (stderr %q)", err, stderr.String())
 	}
 	return frames, raw.String(), stderr.String()
+}
+
+func allSeen(seen map[string]bool, ids []string) bool {
+	for _, id := range ids {
+		if !seen[id] {
+			return false
+		}
+	}
+	return true
 }
 
 func sessionRequests(callArgs string) []string {
@@ -121,7 +132,7 @@ func TestMCPStdoutCarriesOnlyFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	frames, _, _ := runMCP(t, []string{"--dir", dir}, sessionRequests(`{"document":"api.yaml","operation":"missing"}`), 3)
+	frames, _, _ := runMCP(t, []string{"--dir", dir}, sessionRequests(`{"document":"api.yaml","operation":"missing"}`), "2", "3")
 
 	var list struct {
 		Tools []struct{ Name string } `json:"tools"`
@@ -167,13 +178,13 @@ func TestMCPAllowHostFlagReachesGuard(t *testing.T) {
 	}
 
 	setupHome(t)
-	frames, _, _ := runMCP(t, []string{"--dir", dir, "--config", cfg}, sessionRequests(args), 3)
+	frames, _, _ := runMCP(t, []string{"--dir", dir, "--config", cfg}, sessionRequests(args), "2", "3")
 	if !isError(frames) || hits.Load() != 0 {
 		t.Fatalf("without --allow-host: isError=%v hits=%d", isError(frames), hits.Load())
 	}
 
 	host := strings.TrimPrefix(other.URL, "http://")
-	frames, _, _ = runMCP(t, []string{"--dir", dir, "--config", cfg, "--allow-host", host}, sessionRequests(args), 3)
+	frames, _, _ = runMCP(t, []string{"--dir", dir, "--config", cfg, "--allow-host", host}, sessionRequests(args), "2", "3")
 	if isError(frames) || hits.Load() != 1 {
 		t.Fatalf("with --allow-host: isError=%v hits=%d", isError(frames), hits.Load())
 	}
@@ -182,7 +193,7 @@ func TestMCPAllowHostFlagReachesGuard(t *testing.T) {
 func TestMCPAutoInstallStaysOffStdout(t *testing.T) {
 	setupHome(t)
 	dir := t.TempDir()
-	_, stdout, _ := runMCP(t, []string{"--dir", dir}, sessionRequests(`{"operation":"x"}`)[:3], 2)
+	_, stdout, _ := runMCP(t, []string{"--dir", dir}, sessionRequests(`{"operation":"x"}`)[:3], "2")
 	if strings.Contains(strings.ToLower(stdout), "installed") {
 		t.Fatalf("stdout leaked auto-install output: %q", stdout)
 	}

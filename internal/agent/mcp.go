@@ -14,8 +14,6 @@ type MCPServerSpec struct {
 	Args    []string
 }
 
-// WriteMCPConfig writes a 0600 MCP config file in dir registering spec as server "rio".
-// The caller removes the file.
 func WriteMCPConfig(dir string, spec MCPServerSpec) (string, error) {
 	payload := map[string]any{
 		"mcpServers": map[string]any{
@@ -43,7 +41,6 @@ func WriteMCPConfig(dir string, spec MCPServerSpec) (string, error) {
 	return f.Name(), nil
 }
 
-// RenderMCPArgs returns the harness MCP arguments with the config path substituted.
 func RenderMCPArgs(cfg HarnessConfig, configPath string) []string {
 	if len(cfg.MCPArgs) == 0 {
 		return nil

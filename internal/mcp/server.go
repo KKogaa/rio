@@ -35,7 +35,6 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// eofReader records that the client closed its end of stdin, which is a normal shutdown.
 type eofReader struct {
 	io.Reader
 	sawEOF atomic.Bool

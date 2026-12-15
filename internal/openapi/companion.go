@@ -9,9 +9,6 @@ import (
 	"strings"
 )
 
-// SaveCaseOwned saves the case into docPath when rio owns it; otherwise into
-// CompanionPath(docPath), scaffolding the companion or adding the operation to
-// it first. It returns the path written.
 func SaveCaseOwned(ctx context.Context, docPath string, op Operation, c CaseSpec) (string, error) {
 	owned, err := IsOwned(ctx, docPath)
 	if err != nil {
