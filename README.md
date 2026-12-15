@@ -82,6 +82,33 @@ parameters:
 
 `rio send openapi.yaml getUser --example admin` sends `GET /users/1`.
 
+## Use rio from an AI agent (MCP)
+
+`rio mcp [document]` runs a stdio [MCP](https://modelcontextprotocol.io) server named `rio`, so an agent can list, preview, send and save operations without shelling out. It serves the documents under `--dir` (default: `specs_dir` from the config), or only `[document]` and its `.rio.yaml` companion when one is given.
+
+Register it with your agent:
+
+```bash
+# Claude Code (add --scope project to write .mcp.json)
+claude mcp add rio -- rio mcp
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.rio]
+command = "rio"
+args = ["mcp"]
+```
+
+```json
+// OpenCode: opencode.json
+{ "mcp": { "rio": { "type": "local", "command": ["rio", "mcp"] } } }
+```
+
+Tools: `list_operations`, `get_operation` (preview, nothing is sent), `send_operation` (operationId or `METHOD /path`, with example, param, header and body overrides), `get_last_response` and `save_case` (writes to a rio-owned document, or to the `<name>.rio.yaml` companion; the contract is never edited). `document` is required in directory mode and must be inside the served directory.
+
+Requests are only sent to the hosts of the document's servers. To send elsewhere, start the server with `--allow-host <host>` (repeatable; `host` or `host:port`) or set `mcp.allowed_hosts` in the rio config. Response bodies are cut at `mcp.max_body_bytes` (default 65536) and flagged with `body_truncated`. Tool failures (unknown operation, missing parameter, transport error) are returned as MCP tool errors and the server keeps running. Stdout carries only MCP frames; logs go to stderr.
+
 ## Create a document
 
 `rio create` scaffolds a new rio-owned OpenAPI document, or adds an operation to an existing one.

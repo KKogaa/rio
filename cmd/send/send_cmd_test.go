@@ -128,7 +128,7 @@ func TestSendByOperationIDAndMethodPathJSON(t *testing.T) {
 				t.Fatalf("expected zero ANSI codes, got %q", raw)
 			}
 
-			var got send.SendOutput
+			var got cli.SendOutput
 			if err := json.Unmarshal([]byte(raw), &got); err != nil {
 				t.Fatalf("invalid JSON output: %v\nraw: %s", err, raw)
 			}
@@ -520,7 +520,7 @@ func TestSendFailFlagOn4xxAnd5xxOutputsPayloadAndErrors(t *testing.T) {
 				t.Fatalf("expected non-nil error for HTTP %d with --fail", code)
 			}
 
-			var got send.SendOutput
+			var got cli.SendOutput
 			if unmarshalErr := json.Unmarshal(out.Bytes(), &got); unmarshalErr != nil {
 				t.Fatalf("expected valid JSON response payload on stdout, got %q: %v", out.String(), unmarshalErr)
 			}

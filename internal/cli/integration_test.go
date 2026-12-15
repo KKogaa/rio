@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KKogaa/rio/cmd/send"
 	"github.com/KKogaa/rio/internal/cli"
 )
 
@@ -127,7 +126,7 @@ paths:
 			if code != 0 || stderr != "" {
 				t.Fatalf("args %v: expected exit 0 and empty stderr, got code=%d stderr=%q", args, code, stderr)
 			}
-			var got send.SendOutput
+			var got cli.SendOutput
 			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 				t.Fatalf("args %v: invalid json: %v\nstdout: %s", args, err, stdout)
 			}
@@ -178,7 +177,7 @@ paths:
 		if code == 0 {
 			t.Fatal("expected non-zero exit code for 500 with --fail")
 		}
-		var got send.SendOutput
+		var got cli.SendOutput
 		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 			t.Fatalf("expected valid JSON response on stdout: %v\nstdout: %q", err, stdout)
 		}

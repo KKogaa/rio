@@ -77,3 +77,34 @@ func TestAutoInstallSkillsDefaultsOnAndCanBeDisabled(t *testing.T) {
 		t.Fatal("expected auto-install on by default")
 	}
 }
+
+func TestLoadMCPConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		content   string
+		wantHosts []string
+		wantMax   int
+	}{
+		{"round trip", `{"mcp": {"allowed_hosts": ["api.test"], "max_body_bytes": 1024}}`, []string{"api.test"}, 1024},
+		{"zero falls back", `{"mcp": {"max_body_bytes": 0}}`, nil, 65536},
+		{"absent uses default", `{}`, nil, 65536},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MCP.MaxBodyBytes != tt.wantMax {
+				t.Fatalf("max_body_bytes = %d, want %d", cfg.MCP.MaxBodyBytes, tt.wantMax)
+			}
+			if len(cfg.MCP.AllowedHosts) != len(tt.wantHosts) || (len(tt.wantHosts) > 0 && cfg.MCP.AllowedHosts[0] != tt.wantHosts[0]) {
+				t.Fatalf("allowed_hosts = %v, want %v", cfg.MCP.AllowedHosts, tt.wantHosts)
+			}
+		})
+	}
+}
