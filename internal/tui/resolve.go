@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -119,16 +120,23 @@ func (m Model) knownVars() []env.Var {
 // secretReplacer rewrites every known secret value, in the forms it takes inside
 // URLs and JSON.
 func (m Model) secretReplacer(replacement func(key string) string) *strings.Replacer {
+	forms := m.secretForms(replacement)
+	values := slices.Collect(maps.Keys(forms))
+	// Longest first, so a secret containing another one is replaced whole.
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	return replacerFor(values, forms)
+}
+
+func (m Model) secretForms(replacement func(key string) string) map[string]string {
 	forms := map[string]string{}
 	for _, v := range m.knownVars() {
 		addSecretForms(forms, v, m.cfg.MinScrubbedSecretLen, replacement)
 	}
-	values := make([]string, 0, len(forms))
-	for value := range forms {
-		values = append(values, value)
-	}
-	// Longest first, so a secret containing another one is replaced whole.
-	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	return forms
+}
+
+// replacerFor replaces each value, in order of preference, with its form.
+func replacerFor(values []string, forms map[string]string) *strings.Replacer {
 	pairs := make([]string, 0, 2*len(values))
 	for _, value := range values {
 		pairs = append(pairs, value, forms[value])

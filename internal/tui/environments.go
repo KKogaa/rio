@@ -301,11 +301,25 @@ func (m Model) envScreen() string {
 
 // writeEnvList draws the environment rows and the masked variables under the cursor.
 func (m Model) writeEnvList(b *strings.Builder, width, height int) {
+	rows := m.envRows()
+	visible := min(max(height/2, 3), len(rows))
+	m.writeEnvRows(b, rows, width, visible)
+	if selected, ok := m.cursorEnv(); ok {
+		b.WriteString("\n")
+		m.writeEnvVars(b, selected.Vars, width, max(height-visible-3, 1))
+	}
+}
+
+func (m Model) envRows() []string {
 	rows := []string{m.envRow(noEnvName, "", m.envs.active == "")}
 	for _, e := range m.envs.list {
 		rows = append(rows, m.envRow(e.Name, fmt.Sprintf("%d vars", len(e.Vars)), m.envs.active == e.Name))
 	}
-	visible := max(height/2, 3)
+	return rows
+}
+
+// writeEnvRows draws a window of rows that keeps the cursor visible.
+func (m Model) writeEnvRows(b *strings.Builder, rows []string, width, visible int) {
 	first := max(m.envView.cursor-visible+1, 0)
 	for i := first; i < min(first+visible, len(rows)); i++ {
 		row := ansi.Truncate(rows[i], width, "…")
@@ -314,21 +328,17 @@ func (m Model) writeEnvList(b *strings.Builder, width, height int) {
 		}
 		b.WriteString(row + "\n")
 	}
+}
 
-	selected, ok := m.cursorEnv()
-	if !ok {
-		return
-	}
-	b.WriteString("\n")
-	room := max(height-min(len(rows), visible)-3, 1)
-	for _, item := range selected.Vars[:min(room, len(selected.Vars))] {
+func (m Model) writeEnvVars(b *strings.Builder, vars []env.Var, width, room int) {
+	for _, item := range vars[:min(room, len(vars))] {
 		value := item.Value
 		if item.Masked() {
 			value = maskedValue
 		}
 		b.WriteString(ansi.Truncate(item.Key+" = "+value, width, "…") + "\n")
 	}
-	if more := len(selected.Vars) - room; more > 0 {
+	if more := len(vars) - room; more > 0 {
 		b.WriteString(m.styles.Muted.Render(fmt.Sprintf("… and %d more", more)))
 	}
 }

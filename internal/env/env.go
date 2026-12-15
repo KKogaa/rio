@@ -130,20 +130,28 @@ func (x *expansion) value(v any) any {
 	case json.RawMessage:
 		return x.rawJSON(t)
 	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, item := range t {
-			out[k] = x.value(item)
-		}
-		return out
+		return x.object(t)
 	case []any:
-		out := make([]any, len(t))
-		for i, item := range t {
-			out[i] = x.value(item)
-		}
-		return out
+		return x.array(t)
 	default:
 		return v
 	}
+}
+
+func (x *expansion) object(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, item := range in {
+		out[k] = x.value(item)
+	}
+	return out
+}
+
+func (x *expansion) array(in []any) []any {
+	out := make([]any, len(in))
+	for i, item := range in {
+		out[i] = x.value(item)
+	}
+	return out
 }
 
 func (x *expansion) values(in map[string]string) map[string]string {

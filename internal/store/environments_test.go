@@ -20,7 +20,13 @@ func TestEnvironmentsPutReplaceDeleteAndActive(t *testing.T) {
 	t.Cleanup(func() { _ = memory.Close() })
 
 	for name, st := range map[string]*store.Store{"file": openStore(t, filepath.Join(t.TempDir(), "rio.db")), "memory": memory} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) { checkEnvironmentStore(t, st) })
+	}
+}
+
+func checkEnvironmentStore(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := context.Background()
 			dev := env.Environment{Name: "dev", Vars: []env.Var{{Key: "z", Value: "1"}, {Key: "token", Value: "s", Secret: true}}}
 			empty := env.Environment{Name: "empty"}
 			for _, e := range []env.Environment{empty, {Name: "dev", Vars: []env.Var{{Key: "old"}}}, dev} {
@@ -55,8 +61,6 @@ func TestEnvironmentsPutReplaceDeleteAndActive(t *testing.T) {
 			if err != nil || len(got) != 2 || len(got[0].Vars) != 0 {
 				t.Fatalf("variables survived delete: %+v, %v", got, err)
 			}
-		})
-	}
 }
 
 func TestMigratesVersionOneDatabase(t *testing.T) {
