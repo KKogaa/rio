@@ -22,12 +22,12 @@ import (
 )
 
 type stubCaseGenerator struct {
-	fn func(ctx context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error)
+	fn func(ctx context.Context, harness string, req generator.GenerateRequest, onEvent func(agent.Event)) (generator.GenerateResult, error)
 }
 
-func (s *stubCaseGenerator) Generate(ctx context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error) {
+func (s *stubCaseGenerator) Generate(ctx context.Context, harness string, req generator.GenerateRequest, onEvent func(agent.Event)) (generator.GenerateResult, error) {
 	if s.fn != nil {
-		return s.fn(ctx, harness, req)
+		return s.fn(ctx, harness, req, onEvent)
 	}
 	return generator.GenerateResult{}, nil
 }
@@ -79,7 +79,7 @@ func TestGenerateFlowEndToEndSideBySideExecution(t *testing.T) {
 	}`
 
 	gen := &stubCaseGenerator{
-		fn: func(ctx context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error) {
+		fn: func(ctx context.Context, harness string, req generator.GenerateRequest, _ func(agent.Event)) (generator.GenerateResult, error) {
 			capturedHarness = harness
 			capturedReq = req
 			svc := generator.NewService(&fakeAgentRunner{output: agentJSON})
@@ -188,7 +188,7 @@ func TestGenerateRequiresSelectionAndRecoversFromHarnessFailure(t *testing.T) {
 	var triedHarnesses []string
 	var lastOutputPath string
 	gen := &stubCaseGenerator{
-		fn: func(_ context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error) {
+		fn: func(_ context.Context, harness string, req generator.GenerateRequest, _ func(agent.Event)) (generator.GenerateResult, error) {
 			triedHarnesses = append(triedHarnesses, harness)
 			lastOutputPath = req.OutputPath
 			if harness == "claude" {
@@ -261,7 +261,7 @@ func TestGenerateCancelMidRun(t *testing.T) {
 	}
 
 	gen := &stubCaseGenerator{
-		fn: func(ctx context.Context, _ string, _ generator.GenerateRequest) (generator.GenerateResult, error) {
+		fn: func(ctx context.Context, _ string, _ generator.GenerateRequest, _ func(agent.Event)) (generator.GenerateResult, error) {
 			<-ctx.Done()
 			cancelledCh <- struct{}{}
 			return generator.GenerateResult{}, ctx.Err()
@@ -315,5 +315,89 @@ func TestGenerateCancelMidRun(t *testing.T) {
 	m = next.(tui.Model)
 	if !m.ContractsOpen() {
 		t.Fatal("expected Contracts view to remain open after cancel")
+	}
+}
+
+func TestGenerateBannerShowsLatestAgentEvent(t *testing.T) {
+	dir := t.TempDir()
+	detector := &stubContractDetector{
+		fn: func(_ context.Context, _, _, _ string) (contracts.DetectResult, error) {
+			return contracts.DetectResult{
+				Endpoints: []contracts.Endpoint{{Method: "GET", Path: "/ping", OperationID: "ping", Source: contracts.SourceLiveDoc}},
+			}, nil
+		},
+	}
+	release := make(chan struct{})
+	gen := &stubCaseGenerator{
+		fn: func(ctx context.Context, _ string, _ generator.GenerateRequest, onEvent func(agent.Event)) (generator.GenerateResult, error) {
+			onEvent(agent.Event{Kind: agent.EventToolCall, Tool: "Bash", Input: "ls"})
+			<-release
+			return generator.GenerateResult{}, nil
+		},
+	}
+
+	m := tui.NewModelWith(
+		tui.WithSpecsDir(dir),
+		tui.WithContractDetector(detector),
+		tui.WithCaseGenerator(gen),
+		tui.WithTimeout(5*time.Second),
+	)
+	m = initLoadedModel(t, m, 140, 28)
+	m, _ = pressKey(m, "c")
+	m, detectCmd := pressKey(m, "d")
+	m, _ = drainCmd(m, detectCmd)
+	m, _ = pressKey(m, " ")
+	m, genCmd := pressKey(m, "g")
+
+	batch, ok := genCmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("expected batched generate command")
+	}
+	msgs := make(chan tea.Msg, len(batch))
+	for _, sub := range batch {
+		go func() { msgs <- sub() }()
+	}
+
+	var progress tui.GenerateProgressMsg
+	var completed tui.GenerateCompletedMsg
+	deadline := time.After(3 * time.Second)
+	for progress.Event.Kind == "" {
+		select {
+		case msg := <-msgs:
+			if p, isProgress := msg.(tui.GenerateProgressMsg); isProgress {
+				progress = p
+			}
+		case <-deadline:
+			t.Fatal("no progress message")
+		}
+	}
+
+	next, _ := m.Update(progress)
+	m = next.(tui.Model)
+	if !strings.Contains(m.View(), "tool Bash: ls") {
+		t.Fatalf("banner missing latest event:\n%s", m.View())
+	}
+
+	next, _ = m.Update(tui.GenerateProgressMsg{OpID: progress.OpID + 100, Event: agent.Event{Kind: agent.EventText, Text: "stale-event"}})
+	m = next.(tui.Model)
+	if strings.Contains(m.View(), "stale-event") {
+		t.Fatal("stale progress message was applied")
+	}
+
+	close(release)
+	for completed.OpID == 0 {
+		select {
+		case msg := <-msgs:
+			if c, isDone := msg.(tui.GenerateCompletedMsg); isDone {
+				completed = c
+			}
+		case <-deadline:
+			t.Fatal("no completion message")
+		}
+	}
+	next, _ = m.Update(completed)
+	m = next.(tui.Model)
+	if strings.Contains(m.View(), "tool Bash: ls") {
+		t.Fatalf("progress not cleared after completion:\n%s", m.View())
 	}
 }

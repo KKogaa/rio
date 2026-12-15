@@ -1,0 +1,7 @@
+{"type":"step_start","sessionID":"ses-open","part":{"type":"step-start"}}
+{"type":"tool_use","sessionID":"ses-open","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"},"output":"a.go"}}}
+{"type":"tool_use","sessionID":"ses-open","part":{"type":"tool","tool":"read","state":{"status":"error","input":{"path":"z"},"error":"missing"}}}
+[1,2]
+{"type":"text","sessionID":"ses-open","part":{"type":"text","text":"{\"ok\":"}}
+{"type":"text","sessionID":"ses-open","part":{"type":"text","text":"true}"}}
+{"type":"step_finish","sessionID":"ses-open","part":{"type":"step-finish"}}

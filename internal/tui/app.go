@@ -246,7 +246,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case OperationAddedMsg:
 		return m.handleOperationAdded(msg)
 
-	case ContractsDetectedMsg, DetectCancelledMsg, GenerateCompletedMsg, GenerateCancelledMsg:
+	case ContractsDetectedMsg, DetectCancelledMsg, GenerateCompletedMsg, GenerateCancelledMsg, GenerateProgressMsg:
 		return m.handleContractsMsg(msg)
 
 	case spinner.TickMsg:

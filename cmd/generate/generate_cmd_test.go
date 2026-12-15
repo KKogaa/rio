@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/KKogaa/rio/cmd/send"
 	"github.com/KKogaa/rio/internal/agent"
 	"github.com/KKogaa/rio/internal/cli"
+	"github.com/KKogaa/rio/internal/config"
 	"github.com/KKogaa/rio/internal/core"
 	"github.com/KKogaa/rio/internal/generator"
 )
@@ -318,5 +320,53 @@ func TestGenerateFromLiveURLProducesRunnableSelfContainedDoc(t *testing.T) {
 	sendCmd.SetArgs([]string{res.Document, "getItem", "--example", "item-99", "--json"})
 	if err := sendCmd.Execute(); err != nil {
 		t.Fatalf("rio send on live-generated doc failed: %v", err)
+	}
+}
+
+func TestGenerateAgentProgressOnStderr(t *testing.T) {
+	dir := t.TempDir()
+	contract := "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /pets:\n    get:\n      operationId: listPets\n      responses:\n        \"200\":\n          description: OK\n"
+	if err := os.WriteFile(filepath.Join(dir, "pets.yaml"), []byte(contract), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := json.Marshal(`[{"operation": "listPets", "name": "ok"}]`)
+	stream := `{"type":"system","session_id":"s1"}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Read","input":{"path":"pets.yaml"}}]}}` + "\n" +
+		`{"type":"result","is_error":false,"result":` + string(result) + `,"session_id":"s1"}` + "\n"
+
+	run := func(exec agent.ExecFunc) (string, string, error) {
+		var stdout, stderr bytes.Buffer
+		cmd := generate.NewCommand(generate.Options{
+			WorkDir:    dir,
+			LoadConfig: func(string) (config.Config, error) { return config.DefaultConfig(), nil },
+			LookPath:   func(f string) (string, error) { return f, nil },
+			ExecFunc:   exec,
+		})
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--file", "pets.yaml", "--base-url", "http://localhost:1", "--json"})
+		err := cmd.Execute()
+		return stdout.String(), stderr.String(), err
+	}
+
+	stdout, stderr, err := run(func(context.Context, agent.CommandSpec) (agent.CommandOutput, error) {
+		return agent.CommandOutput{Stdout: stream}, nil
+	})
+	if err != nil {
+		t.Fatalf("generate failed: %v\n%s", err, stderr)
+	}
+	var res generator.GenerateResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil || len(res.Cases) != 1 {
+		t.Fatalf("stdout = %q (%v)", stdout, err)
+	}
+	if !strings.Contains(stderr, "agent: tool Read: ") || !strings.HasSuffix(strings.TrimSpace(stderr), "agent: done (session s1)") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+
+	_, stderr, err = run(func(context.Context, agent.CommandSpec) (agent.CommandOutput, error) {
+		return agent.CommandOutput{ExitCode: 1, Stderr: "auth"}, errors.New("exit status 1")
+	})
+	if err == nil || !strings.Contains(stderr, "agent: error: ") {
+		t.Fatalf("err=%v stderr=%q", err, stderr)
 	}
 }

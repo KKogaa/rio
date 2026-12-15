@@ -131,6 +131,30 @@ The `--url` origin becomes the document's server; its path becomes the operation
 - `rio agents list` and `rio agents check` show the configured agent harnesses.
 - `rio skills install`, `rio skills status`, and `rio skills uninstall` manage the bundled agent skill.
 
+## Agent harnesses
+
+`rio generate` and `rio detect --source code` run an AI coding agent (`claude`, `codex`, `opencode`, `copilot`, `agy`, or your own) and print one `agent: ...` progress line per event to stderr; stdout, `--json` output and exit codes are unchanged. The TUI generate banner shows the latest event.
+
+Harnesses live under `harnesses` in `config.json`. Besides `command`, `args` and `timeout`, an entry can set:
+
+- `stream_format`: how the harness's output is parsed into events (`claude`, `codex`, `opencode`, or `lines`). Empty means `lines`: one text event per stdout line.
+- `stream_args`: the arguments used when streaming. Empty means `args`.
+- `resume_args`: the arguments used to resume a session; they must contain `{{session}}`, which is replaced with the session id the harness reported. Without `resume_args`, resuming fails with `sessions not supported by <harness>`.
+
+`{{prompt}}` and `{{workdir}}` work in all three argument lists. Built-in `claude`, `codex` and `opencode` already stream and resume. If you override `command` or `args` of a built-in without also setting a stream field, rio falls back to line streaming and no resume.
+
+```json
+{
+  "harnesses": {
+    "my-agent": {
+      "command": "my-agent",
+      "args": ["--print", "{{prompt}}"],
+      "resume_args": ["--print", "--continue", "{{session}}", "{{prompt}}"]
+    }
+  }
+}
+```
+
 ## Migrating from the old JSON request specs
 
 Earlier versions of `rio` read one JSON file per request with `name`, `method`, `url`, `headers`, and `body` fields. That format is deprecated: `rio send` and `rio list` no longer run those files. Convert them into one rio-owned OpenAPI document with `rio convert`:

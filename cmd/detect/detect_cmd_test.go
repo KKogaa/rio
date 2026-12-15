@@ -461,6 +461,36 @@ func TestDetectCmdSourceCodeAndAgentWiring(t *testing.T) {
 		}
 	})
 
+	t.Run("prints agent progress on stderr without changing stdout", func(t *testing.T) {
+		dir := t.TempDir()
+		result, _ := json.Marshal(`[{"method":"GET","path":"/health","summary":"Health","source_ref":"main.go:5"}]`)
+		stream := `{"type":"assistant","message":{"content":[{"type":"text","text":"scanning routes"}]}}` + "\n" +
+			`{"type":"result","is_error":false,"result":` + string(result) + `,"session_id":"s9"}` + "\n"
+		cmd := detect.NewCommand(detect.Options{
+			WorkDir:    dir,
+			LoadConfig: func(string) (config.Config, error) { return config.DefaultConfig(), nil },
+			LookPath:   func(file string) (string, error) { return file, nil },
+			ExecFunc: func(context.Context, agent.CommandSpec) (agent.CommandOutput, error) {
+				return agent.CommandOutput{Stdout: stream}, nil
+			},
+		})
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--source", "code", "--json"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		var res contracts.DetectResult
+		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil || len(res.Endpoints) != 1 {
+			t.Fatalf("stdout = %q (%v)", stdout.String(), err)
+		}
+		want := "agent: scanning routes\nagent: done (session s9)\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+
 	t.Run("default auto mode falls back to code detection when no OpenAPI files exist", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, dir, "server.go", `package main`)

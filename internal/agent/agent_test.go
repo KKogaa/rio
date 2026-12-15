@@ -52,6 +52,17 @@ func TestHelperProcess(t *testing.T) {
 	case "sleep":
 		time.Sleep(5 * time.Second)
 		os.Exit(0)
+	case "replay", "replay-gated":
+		helperReplay(mode == "replay-gated")
+		os.Exit(0)
+	case "argv":
+		_ = json.NewEncoder(os.Stdout).Encode(os.Args[len(os.Args)-len(rest):])
+		helperReplay(false)
+		os.Exit(0)
+	case "stream-sleep":
+		fmt.Fprintln(os.Stdout, "started")
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	case "version":
 		fmt.Fprintln(os.Stdout, "fake-agent 1.2.3\nbuild abc123")
 		os.Exit(0)
@@ -107,6 +118,26 @@ func helperExecFunc(t *testing.T, mode string) ExecFunc {
 			ExitCode: exitCode,
 			Duration: duration,
 		}, err
+	}
+}
+
+func helperReplay(gated bool) {
+	data, err := os.ReadFile(os.Getenv("RIO_AGENT_FIXTURE"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fixture: %v\n", err)
+		os.Exit(2)
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	for i, line := range lines {
+		if gated && i == 2 {
+			gate := os.Getenv("RIO_AGENT_GATE")
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+			}
+		}
+		fmt.Fprint(os.Stdout, line)
 	}
 }
 

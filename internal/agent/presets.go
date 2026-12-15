@@ -15,6 +15,10 @@ var builtinPresetMap = map[string]HarnessConfig{
 		Command: "claude",
 		Args:    []string{"-p", "{{prompt}}"},
 		MCPArgs: []string{"--mcp-config", "{{mcp_config}}", "--allowedTools", "mcp__rio__*"},
+
+		StreamFormat: StreamFormatClaude,
+		StreamArgs:   []string{"-p", "{{prompt}}", "--output-format", "stream-json", "--verbose"},
+		ResumeArgs:   []string{"-p", "--resume", "{{session}}", "{{prompt}}", "--output-format", "stream-json", "--verbose"},
 	},
 	"copilot": {
 		Name:    "copilot",
@@ -25,11 +29,19 @@ var builtinPresetMap = map[string]HarnessConfig{
 		Name:    "opencode",
 		Command: "opencode",
 		Args:    []string{"run", "{{prompt}}"},
+
+		StreamFormat: StreamFormatOpenCode,
+		StreamArgs:   []string{"run", "--format", "json", "{{prompt}}"},
+		ResumeArgs:   []string{"run", "--format", "json", "--session", "{{session}}", "{{prompt}}"},
 	},
 	"codex": {
 		Name:    "codex",
 		Command: "codex",
 		Args:    []string{"exec", "{{prompt}}"},
+
+		StreamFormat: StreamFormatCodex,
+		StreamArgs:   []string{"exec", "--json", "{{prompt}}"},
+		ResumeArgs:   []string{"exec", "--json", "resume", "{{session}}", "{{prompt}}"},
 	},
 	"agy": {
 		Name:    "agy",
@@ -105,11 +117,26 @@ func ResolveHarness(cfg config.Config, name string) (HarnessConfig, error) {
 func applyHarnessEntry(base HarnessConfig, name string, entry config.HarnessEntry) HarnessConfig {
 	h := cloneHarnessConfig(base)
 	h.Name = name
+	setsStream := entry.StreamFormat != "" || entry.StreamArgs != nil || entry.ResumeArgs != nil
+	if (entry.Command != "" || entry.Args != nil) && !setsStream {
+		h.StreamFormat = ""
+		h.StreamArgs = nil
+		h.ResumeArgs = nil
+	}
 	if entry.Command != "" {
 		h.Command = entry.Command
 	}
 	if entry.Args != nil {
 		h.Args = slices.Clone(entry.Args)
+	}
+	if entry.StreamFormat != "" {
+		h.StreamFormat = StreamFormat(entry.StreamFormat)
+	}
+	if entry.StreamArgs != nil {
+		h.StreamArgs = slices.Clone(entry.StreamArgs)
+	}
+	if entry.ResumeArgs != nil {
+		h.ResumeArgs = slices.Clone(entry.ResumeArgs)
 	}
 	if entry.Timeout > 0 {
 		h.Timeout = entry.Timeout
@@ -127,6 +154,12 @@ func cloneHarnessConfig(h HarnessConfig) HarnessConfig {
 	}
 	if h.MCPArgs != nil {
 		cloned.MCPArgs = slices.Clone(h.MCPArgs)
+	}
+	if h.StreamArgs != nil {
+		cloned.StreamArgs = slices.Clone(h.StreamArgs)
+	}
+	if h.ResumeArgs != nil {
+		cloned.ResumeArgs = slices.Clone(h.ResumeArgs)
 	}
 	return cloned
 }

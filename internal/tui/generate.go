@@ -13,10 +13,28 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+const generateEventBuffer = 16
+
 const defaultGeneratedFilename = "rio-cases.rio.yaml"
 
 type CaseGenerator interface {
-	Generate(ctx context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error)
+	Generate(ctx context.Context, harness string, req generator.GenerateRequest, onEvent func(agent.Event)) (generator.GenerateResult, error)
+}
+
+type GenerateProgressMsg struct {
+	OpID   uint64
+	Event  agent.Event
+	events <-chan agent.Event
+}
+
+func waitGenerateEvent(opID uint64, events <-chan agent.Event) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-events
+		if !ok {
+			return nil
+		}
+		return GenerateProgressMsg{OpID: opID, Event: ev, events: events}
+	}
 }
 
 type GenerateCompletedMsg struct {
@@ -51,12 +69,12 @@ func newServiceCaseGenerator(cfg config.Config, workDir string) *serviceCaseGene
 	}
 }
 
-func (g *serviceCaseGenerator) Generate(ctx context.Context, harness string, req generator.GenerateRequest) (generator.GenerateResult, error) {
+func (g *serviceCaseGenerator) Generate(ctx context.Context, harness string, req generator.GenerateRequest, onEvent func(agent.Event)) (generator.GenerateResult, error) {
 	hCfg, err := agent.ResolveHarness(g.cfg, harness)
 	if err != nil {
 		return generator.GenerateResult{}, err
 	}
-	runner := agent.NewExecRunner(hCfg, agent.RunnerOptions{WorkDir: g.workDir})
+	runner := agent.NewExecRunner(hCfg, agent.RunnerOptions{WorkDir: g.workDir, OnEvent: onEvent})
 	svc := generator.NewService(runner)
 	return svc.Generate(ctx, req)
 }
@@ -77,6 +95,7 @@ func (m Model) triggerCaseGenerate() (tea.Model, tea.Cmd) {
 	m.contractsView.errMsg = ""
 	m.contractsView.errHint = ""
 	m.contractsView.statusMsg = ""
+	m.contractsView.progress = ""
 
 	req := buildGenerateRequest(m.specsDir, m.contractsView.source, m.contractsView.urlValue, selected)
 	harness := m.contractsView.ActiveHarness()
@@ -85,9 +104,18 @@ func (m Model) triggerCaseGenerate() (tea.Model, tea.Cmd) {
 	ctx, cancel := context.WithTimeout(context.Background(), m.agentTimeout())
 	m.contractsView.cancelOp = cancel
 
+	events := make(chan agent.Event, generateEventBuffer)
+	onEvent := func(ev agent.Event) {
+		select {
+		case events <- ev:
+		default:
+		}
+	}
+
 	genCmd := func() tea.Msg {
 		defer cancel()
-		res, err := gen.Generate(ctx, harness, req)
+		defer close(events)
+		res, err := gen.Generate(ctx, harness, req, onEvent)
 		if err != nil && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
 			return GenerateCancelledMsg{OpID: opID, Harness: harness}
 		}
@@ -99,13 +127,22 @@ func (m Model) triggerCaseGenerate() (tea.Model, tea.Cmd) {
 		}
 	}
 
-	return m, tea.Batch(m.spinner.Tick, genCmd)
+	return m, tea.Batch(m.spinner.Tick, genCmd, waitGenerateEvent(opID, events))
+}
+
+func (m Model) handleGenerateProgress(msg GenerateProgressMsg) (tea.Model, tea.Cmd) {
+	if msg.OpID != m.contractsView.opID || m.contractsView.phase != phaseGenerating {
+		return m, nil
+	}
+	m.contractsView.progress = msg.Event.Summary(0)
+	return m, waitGenerateEvent(msg.OpID, msg.events)
 }
 
 func (m Model) handleGenerateCompleted(msg GenerateCompletedMsg) (tea.Model, tea.Cmd) {
 	if msg.OpID != m.contractsView.opID {
 		return m, nil
 	}
+	m.contractsView.progress = ""
 	m.contractsView.cancelOp = nil
 	m.contractsView.phase = phaseIdle
 
@@ -138,6 +175,7 @@ func (v *contractsView) applyGenerateCancelled(msg GenerateCancelledMsg) {
 		return
 	}
 	v.cancelOp = nil
+	v.progress = ""
 	v.phase = phaseIdle
 	v.errMsg = "Test case generation cancelled."
 	v.errHint = "Press g to retry or [ / ] to switch harness."
