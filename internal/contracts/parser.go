@@ -62,21 +62,93 @@ type specParser struct {
 	activeRefs map[string]bool
 }
 
-func ParseSpecBytes(data []byte, source string) ([]Endpoint, error) {
+type SpecVersion string
+
+const (
+	SpecVersionOpenAPI3 SpecVersion = "openapi3"
+	SpecVersionSwagger2 SpecVersion = "swagger2"
+)
+
+type RawDocument struct {
+	Version SpecVersion
+	Source  string
+	Doc     map[string]any
+}
+
+func DecodeSpecBytes(data []byte, source string) (RawDocument, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		return nil, ErrNotContract
+		return RawDocument{}, ErrNotContract
 	}
 
 	doc, err := decodeDocument(trimmed, source)
 	if err != nil {
-		return nil, err
+		return RawDocument{}, err
 	}
 
 	version, err := detectSpecVersion(doc, source)
 	if err != nil {
+		return RawDocument{}, err
+	}
+
+	return RawDocument{
+		Version: specVersionToExported(version),
+		Source:  source,
+		Doc:     doc,
+	}, nil
+}
+
+func (d RawDocument) ResolveRef(raw any) (map[string]any, error) {
+	p := &specParser{
+		doc:        d.Doc,
+		source:     d.Source,
+		activeRefs: make(map[string]bool),
+	}
+	return p.resolveMap(raw)
+}
+
+func (d RawDocument) SynthesizeSchema(raw any) any {
+	p := &specParser{
+		doc:        d.Doc,
+		source:     d.Source,
+		activeRefs: make(map[string]bool),
+	}
+	return p.synthesizeSchema(raw, 0)
+}
+
+func FormatScalar(val any) string {
+	return formatScalar(val)
+}
+
+func specVersionToExported(v specVersion) SpecVersion {
+	switch v {
+	case specOpenAPI3:
+		return SpecVersionOpenAPI3
+	case specSwagger2:
+		return SpecVersionSwagger2
+	default:
+		return ""
+	}
+}
+
+func specVersionFromExported(v SpecVersion) specVersion {
+	switch v {
+	case SpecVersionOpenAPI3:
+		return specOpenAPI3
+	case SpecVersionSwagger2:
+		return specSwagger2
+	default:
+		return specUnknown
+	}
+}
+
+func ParseSpecBytes(data []byte, source string) ([]Endpoint, error) {
+	raw, err := DecodeSpecBytes(data, source)
+	if err != nil {
 		return nil, err
 	}
+	doc := raw.Doc
+	version := specVersionFromExported(raw.Version)
 
 	pathsRaw, hasPaths := doc["paths"]
 	if !hasPaths || pathsRaw == nil {
