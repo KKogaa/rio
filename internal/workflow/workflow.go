@@ -80,7 +80,6 @@ func Parse(data []byte, source string) (Workflow, error) {
 	return w, nil
 }
 
-// decodeOne strictly decodes a text that holds exactly one YAML document.
 func decodeOne(data []byte, v any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

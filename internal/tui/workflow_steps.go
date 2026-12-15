@@ -75,8 +75,6 @@ func (m Model) saveWorkflow(w workflow.Workflow) error {
 	return err
 }
 
-// replaceSteps saves the current workflow with other steps and keeps the old
-// one when the save is refused.
 func (m Model) replaceSteps(steps []workflow.Step, cursor int) (tea.Model, tea.Cmd) {
 	next := m.workflows.current
 	next.Steps = steps
@@ -172,7 +170,6 @@ func (m Model) saveStep() (tea.Model, tea.Cmd) {
 	return m.replaceSteps(steps, m.workflows.stepIdx)
 }
 
-// openAddToWorkflow asks which workflow gets the selected operation as a step.
 func (m Model) openAddToWorkflow() (tea.Model, tea.Cmd) {
 	entry, ok := m.specList.Selected()
 	if !ok {
@@ -206,7 +203,6 @@ func (m Model) listWorkflows() ([]workflow.Summary, error) {
 	return workflow.List(ctx, dir)
 }
 
-// stepFor is the step that sends the operation and case shown on the workbench.
 func (m Model) stepFor(entry OperationEntry) workflow.Step {
 	selector := operationSelector(entry)
 	step := workflow.Step{
