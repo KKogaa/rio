@@ -8,7 +8,6 @@ import (
 	"github.com/KKogaa/rio/internal/cli"
 )
 
-// loadProject reads the served directory's state for one tool call.
 func (s *service) loadProject(ctx context.Context, environment string) (cli.Project, error) {
 	project, err := cli.LoadProject(ctx, s.opts.Store, s.opts.Root, environment)
 	var unknown *cli.UnknownEnvironmentError

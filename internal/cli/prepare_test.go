@@ -126,6 +126,27 @@ func TestPrepareProjectSendEnvironmentsAndVars(t *testing.T) {
 	}
 }
 
+func TestPrepareProjectSendKeepsReplacedSecretMasked(t *testing.T) {
+	st, dir := newProject(t)
+	ctx := context.Background()
+	err := st.PutEnvironment(ctx, dir, env.Environment{Name: "dev", Vars: []env.Var{
+		{Key: "base", Value: "http://dev.invalid"},
+		{Key: "id", Value: "fake-hidden-value", Secret: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cli.PrepareProjectSend(ctx, st, cli.ProjectSendInput{
+		Dir: dir, Selector: "getUser", ExtraVars: map[string]string{"id": "fake-replacing-value"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secrets := values(got.Secrets); !slices.Equal(secrets, []string{"fake-hidden-value", "fake-replacing-value"}) {
+		t.Errorf("secrets = %q", secrets)
+	}
+}
+
 func TestPrepareProjectSendSavedEditAndOverlay(t *testing.T) {
 	st, dir := newProject(t)
 	err := st.PutOverride(context.Background(), dir, store.Override{

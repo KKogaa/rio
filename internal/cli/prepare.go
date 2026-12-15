@@ -16,23 +16,18 @@ const NoEnvironment = "none"
 
 // ProjectSendInput names one request of a project and what goes on top of it.
 type ProjectSendInput struct {
-	// Dir is the absolute specs directory, which keys the project in the store.
-	Dir string
-	// Document may be empty when one document of Dir has the operation.
-	Document string
-	Selector string
-	Case     string
-	// Env is the environment to use; empty is the active one.
+	// Dir must be absolute: it is the project's key in the store.
+	Dir        string
+	Document   string
+	Selector   string
+	Case       string
 	Env        string
 	SavedEdits bool
-	// Overlay wins over the saved edit. Its Example is ignored in favour of Case.
-	Overlay openapi.ResolveOptions
-	// ExtraVars win over the environment's variables.
-	ExtraVars map[string]string
+	Overlay    openapi.ResolveOptions
+	ExtraVars  map[string]string
 }
 
-// PreparedProjectSend is a request ready to send. Request holds real values, so
-// scrub Secrets from anything shown.
+// PreparedProjectSend is a request ready to send, holding real secret values.
 type PreparedProjectSend struct {
 	PreparedSend
 	Env     string
@@ -40,8 +35,7 @@ type PreparedProjectSend struct {
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
-// overlay, and expands the environment. When building the request fails, the
-// result still carries Env and Secrets.
+// overlay, and expands the environment.
 func PrepareProjectSend(ctx context.Context, st *store.Store, in ProjectSendInput) (PreparedProjectSend, error) {
 	document := in.Document
 	if document == "" {
@@ -111,7 +105,6 @@ func findDocument(ctx context.Context, dir, selector string) (string, error) {
 	}
 }
 
-// documentsOf lists each document of operations sorted by document once.
 func documentsOf(operations []OperationSummary) []string {
 	documents := make([]string, len(operations))
 	for i, op := range operations {

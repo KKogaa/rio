@@ -51,7 +51,7 @@ type Project struct {
 }
 
 // LoadProject reads dir's state from st and selects environment, or the active
-// one when it is empty. A nil store gives an empty project.
+// one when it is empty.
 func LoadProject(ctx context.Context, st *store.Store, dir, environment string) (Project, error) {
 	project, err := readProject(ctx, st, dir)
 	if err != nil {
@@ -102,8 +102,6 @@ func (p Project) Vars(masked bool) map[string]string {
 	return out
 }
 
-// withVars lays extra over the environment. A variable replacing a secret one
-// stays secret.
 func (p Project) withVars(extra map[string]string) Project {
 	vars := slices.Clone(p.vars)
 	for key, value := range extra {
@@ -132,7 +130,7 @@ type Built struct {
 }
 
 // Build layers the saved edit and then the call over the operation's case, and
-// expands the environment. Built.Secrets is set even when it fails.
+// expands the environment.
 func (p Project) Build(in BuildInput) (Built, error) {
 	opts, secrets := in.Call, []env.Var(nil)
 	if in.SavedEdits {
@@ -159,8 +157,6 @@ func (p Project) Build(in BuildInput) (Built, error) {
 	return out, nil
 }
 
-// withSavedEdits lays the edits saved in the TUI under the options of a call,
-// and returns the secret-named values they hold.
 func (p Project) withSavedEdits(document string, op openapi.Operation, call openapi.ResolveOptions) (openapi.ResolveOptions, []env.Var) {
 	opts := openapi.ResolveOptions{Example: call.Example, Server: env.ServerFor(op, p.servers[document])}
 	caseName := call.Example
@@ -199,7 +195,6 @@ func secretEntries(values, vars map[string]string) []env.Var {
 	return out
 }
 
-// overlay puts the values a call names on top of base.
 func overlay(base, call openapi.ResolveOptions) openapi.ResolveOptions {
 	if call.Server != "" {
 		base.Server = call.Server

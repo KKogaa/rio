@@ -51,7 +51,6 @@ func ScrubResponse(resp core.Response, scrub *strings.Replacer) core.Response {
 }
 
 // ScrubError hides secret values that transport errors repeat, such as the URL.
-// A cancellation is returned as it is.
 func ScrubError(err error, scrub *strings.Replacer) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
