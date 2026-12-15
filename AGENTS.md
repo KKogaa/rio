@@ -27,13 +27,14 @@ go vet ./...
 - `internal/config/` — user/project configuration (`Config`, `DefaultConfig`, `Load`).
 - `internal/tui/` — Bubble Tea TUI application (`Model`, `Run`).
 - `internal/contracts/` — API contract discovery types and `Detector` interface.
+- `internal/openapi/` — OpenAPI 3.x and Swagger 2.0 document loading, operation listing, and request resolution into `core.Request`.
 - `internal/agent/` — pluggable AI coding agent harness types and `Runner` interface.
 - `internal/skills/` — embedded skill manager types and `Manager` interface.
 - `examples/` — v0 JSON request spec examples.
 
-## Spec Format Compatibility
+## Spec Format
 
-Existing v0 JSON spec files (`name`, `method`, `url`, `headers`, `body`) must continue to load and execute without migration. Any new fields added to `core.Request` must be optional (`omitempty`).
+OpenAPI (3.x and Swagger 2.0) is the only request and contract format `rio` reads, writes, and generates. The legacy v0 JSON request-spec format (`name`, `method`, `url`, `headers`, `body`) is deprecated and removed by #41; do not extend `core.Spec`, `core.Store`, or legacy spec loading.
 
 ## Verification & Environment
 
