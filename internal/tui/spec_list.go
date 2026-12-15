@@ -308,6 +308,16 @@ func (l SpecList) findByName(name string) int {
 	return -1
 }
 
+func (l *SpecList) SelectByKey(key string) bool {
+	idx := l.findByKey(key)
+	if idx < 0 {
+		return false
+	}
+	l.selected = idx
+	l.clampViewport()
+	return true
+}
+
 func (l SpecList) findByKey(key string) int {
 	for i, item := range l.items {
 		if item.Key() == key {

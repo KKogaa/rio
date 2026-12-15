@@ -91,6 +91,7 @@ type Model struct {
 	handoffFiles     *handoffTracker
 	agents           []AgentSession
 	agentList        *agentList
+	finder           *finder
 }
 
 func NewModel() Model {
@@ -291,6 +292,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.serverPrompt != nil {
 			return m.handleServerPromptKey(msg)
 		}
+		if m.finder != nil {
+			return m.handleFinderKey(msg)
+		}
 		if m.editor != nil {
 			return m.handleEditorKey(msg)
 		}
@@ -303,6 +307,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.serverPrompt != nil {
 		var cmd tea.Cmd
 		m.serverPrompt.input, cmd = m.serverPrompt.input.Update(msg)
+		return m, cmd
+	}
+
+	if m.finder != nil {
+		var cmd tea.Cmd
+		m.finder.input, cmd = m.finder.input.Update(msg)
 		return m, cmd
 	}
 
@@ -353,17 +363,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = PaneResponse
 		return m, nil
 
-	case key.Matches(msg, m.keys.PrevExample):
+	case m.caseKey(msg, m.keys.PrevExample):
 		if m.cycleExample(-1) {
 			m.syncSelectedContent(true)
 		}
 		return m, nil
 
-	case key.Matches(msg, m.keys.NextExample):
+	case m.caseKey(msg, m.keys.NextExample):
 		if m.cycleExample(1) {
 			m.syncSelectedContent(true)
 		}
 		return m, nil
+
+	case key.Matches(msg, m.keys.Find):
+		return m.openFinder()
 
 	case key.Matches(msg, m.keys.Help):
 		m.help.ShowAll = !m.help.ShowAll
@@ -643,6 +656,10 @@ func (m Model) View() string {
 	}
 
 	header := m.renderHeader()
+	if m.finder != nil {
+		return m.finderView()
+	}
+
 	if m.editor != nil {
 		editorView := m.editor.View(m.styles)
 		helpView := m.editor.HelpLine(m.styles)
@@ -660,7 +677,7 @@ func (m Model) View() string {
 		body = lipgloss.JoinVertical(lipgloss.Left, specsView, reqView, respView)
 	}
 
-	helpView := m.styles.HelpBar.Render(m.help.View(m.keys))
+	helpView := m.styles.HelpBar.Render(m.help.View(m.workbenchHelp()))
 	if m.statusMsg == "" {
 		return lipgloss.JoinVertical(lipgloss.Left, header, body, helpView)
 	}

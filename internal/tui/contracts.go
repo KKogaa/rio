@@ -594,7 +594,7 @@ func (v contractsView) View(layout Layout, specsDir, spinnerView string, styles 
 
 func renderContractsHeader(specsDir string, busy bool, spinnerView string, styles Styles) string {
 	title := styles.Header.Render("rio")
-	meta := fmt.Sprintf("contracts  %s", specsDir)
+	meta := fmt.Sprintf("contracts · detect endpoints → generate cases  %s", specsDir)
 	if busy {
 		meta = fmt.Sprintf("contracts  %s  %s working...", specsDir, spinnerView)
 	}

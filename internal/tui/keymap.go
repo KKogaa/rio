@@ -25,6 +25,12 @@ type KeyMap struct {
 	Reload        key.Binding
 	Help          key.Binding
 	Quit          key.Binding
+	Find          key.Binding
+	CaseNav       key.Binding
+	FocusPanes    key.Binding
+	Move          key.Binding
+	Scroll        key.Binding
+	Pages         key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -47,11 +53,11 @@ func DefaultKeyMap() KeyMap {
 		),
 		Send: key.NewBinding(
 			key.WithKeys("enter", "r"),
-			key.WithHelp("enter/r", "send"),
+			key.WithHelp("enter", "send"),
 		),
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
-			key.WithHelp("e", "edit"),
+			key.WithHelp("e", "edit request"),
 		),
 		Server: key.NewBinding(
 			key.WithKeys("s"),
@@ -70,16 +76,40 @@ func DefaultKeyMap() KeyMap {
 			key.WithHelp("A", "agent windows"),
 		),
 		PrevExample: key.NewBinding(
-			key.WithKeys("["),
-			key.WithHelp("[", "prev example"),
+			key.WithKeys("left", "h", "["),
+			key.WithHelp("←", "prev case"),
 		),
 		NextExample: key.NewBinding(
-			key.WithKeys("]"),
-			key.WithHelp("]", "next example"),
+			key.WithKeys("right", "l", "]"),
+			key.WithHelp("→", "next case"),
+		),
+		Find: key.NewBinding(
+			key.WithKeys("/"),
+			key.WithHelp("/", "find"),
+		),
+		CaseNav: key.NewBinding(
+			key.WithKeys("left", "right"),
+			key.WithHelp("←→", "case"),
+		),
+		FocusPanes: key.NewBinding(
+			key.WithKeys("1", "2", "3"),
+			key.WithHelp("1/2/3", "focus pane"),
+		),
+		Move: key.NewBinding(
+			key.WithKeys("up", "down"),
+			key.WithHelp("↑↓", "move"),
+		),
+		Scroll: key.NewBinding(
+			key.WithKeys("up", "down"),
+			key.WithHelp("↑↓", "scroll"),
+		),
+		Pages: key.NewBinding(
+			key.WithKeys("pgup", "pgdown"),
+			key.WithHelp("pgup/pgdn", "page"),
 		),
 		NextPane: key.NewBinding(
 			key.WithKeys("tab"),
-			key.WithHelp("tab", "next pane"),
+			key.WithHelp("tab", "pane"),
 		),
 		PrevPane: key.NewBinding(
 			key.WithKeys("shift+tab"),
@@ -103,7 +133,7 @@ func DefaultKeyMap() KeyMap {
 		),
 		Contracts: key.NewBinding(
 			key.WithKeys("c"),
-			key.WithHelp("c", "contracts"),
+			key.WithHelp("c", "detect contracts"),
 		),
 		Reload: key.NewBinding(
 			key.WithKeys("R"),
@@ -117,20 +147,5 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("q", "ctrl+c"),
 			key.WithHelp("q", "quit"),
 		),
-	}
-}
-
-func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{
-		k.Up, k.Down, k.Send, k.Edit, k.Server, k.NewOp, k.Agent, k.Agents, k.Contracts, k.NextExample, k.NextPane, k.Help, k.Quit,
-	}
-}
-
-func (k KeyMap) FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{k.Up, k.Down, k.PageUp, k.PageDown},
-		{k.Send, k.Edit, k.Server, k.NewOp, k.Contracts, k.Cancel},
-		{k.Agent, k.Agents, k.PrevExample, k.NextExample, k.Reload, k.NextPane},
-		{k.PrevPane, k.FocusSpecs, k.FocusRequest, k.FocusResponse, k.Help, k.Quit},
 	}
 }
