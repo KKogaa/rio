@@ -14,6 +14,7 @@ type KeyMap struct {
 	NewOp         key.Binding
 	Agent         key.Binding
 	Agents        key.Binding
+	Input         key.Binding
 	Env           key.Binding
 	Workflows     key.Binding
 	AddToWorkflow key.Binding
@@ -82,6 +83,10 @@ func DefaultKeyMap() KeyMap {
 		Agents: key.NewBinding(
 			key.WithKeys("A"),
 			key.WithHelp("A", "agents"),
+		),
+		Input: key.NewBinding(
+			key.WithKeys("i"),
+			key.WithHelp("i", "agent input"),
 		),
 		Env: key.NewBinding(
 			key.WithKeys("E"),

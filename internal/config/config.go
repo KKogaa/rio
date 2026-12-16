@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -39,6 +40,11 @@ type Config struct {
 	MinScrubbedSecretLen int `json:"min_scrubbed_secret_len"`
 	// WorkflowsDir overrides where workflow files live.
 	WorkflowsDir string `json:"workflows_dir,omitempty"`
+	// AgentPreviewInterval and AgentPreviewInputInterval set how often the TUI polls a previewed agent window.
+	AgentPreviewInterval      time.Duration `json:"agent_preview_interval"`
+	AgentPreviewInputInterval time.Duration `json:"agent_preview_input_interval"`
+	// AgentInputExitKey leaves the preview's input mode: "esc" or "ctrl+<letter>".
+	AgentInputExitKey string `json:"agent_input_exit_key"`
 }
 
 func DefaultConfig() Config {
@@ -52,6 +58,10 @@ func DefaultConfig() Config {
 		MCP:               MCPConfig{MaxBodyBytes: 65536},
 
 		MinScrubbedSecretLen: 4,
+
+		AgentPreviewInterval:      500 * time.Millisecond,
+		AgentPreviewInputInterval: 100 * time.Millisecond,
+		AgentInputExitKey:         "esc",
 	}
 }
 
@@ -61,6 +71,16 @@ func DefaultPath() (string, error) {
 		return "", fmt.Errorf("resolve user config dir: %w", err)
 	}
 	return filepath.Join(dir, "rio", "config.json"), nil
+}
+
+// inputExitKey keeps "esc" or a ctrl+letter the terminal can report; ctrl+i and ctrl+m arrive as tab and enter.
+func inputExitKey(key string) string {
+	key = strings.ToLower(key)
+	letter, isCtrl := strings.CutPrefix(key, "ctrl+")
+	if isCtrl && len(letter) == 1 && strings.Contains("abcdefghjklnopqrstuvwxyz", letter) {
+		return key
+	}
+	return DefaultConfig().AgentInputExitKey
 }
 
 func Load(path string) (Config, error) {
@@ -96,6 +116,13 @@ func Load(path string) (Config, error) {
 	if cfg.MinScrubbedSecretLen <= 0 {
 		cfg.MinScrubbedSecretLen = DefaultConfig().MinScrubbedSecretLen
 	}
+	if cfg.AgentPreviewInterval <= 0 {
+		cfg.AgentPreviewInterval = DefaultConfig().AgentPreviewInterval
+	}
+	if cfg.AgentPreviewInputInterval <= 0 {
+		cfg.AgentPreviewInputInterval = DefaultConfig().AgentPreviewInputInterval
+	}
+	cfg.AgentInputExitKey = inputExitKey(cfg.AgentInputExitKey)
 	if cfg.Harnesses == nil {
 		cfg.Harnesses = map[string]HarnessEntry{}
 	}

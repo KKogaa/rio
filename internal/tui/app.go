@@ -98,6 +98,8 @@ type Model struct {
 	externalEditor   ExternalEditorDeps
 	agents           []AgentSession
 	agentList        *agentList
+	preview          agentPreview
+	sender           keySender
 	finder           *finder
 	envs             envState
 	envView          *envView
@@ -222,6 +224,11 @@ func (m Model) EditorOpen() bool {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	return next.(Model).syncPreview(cmd)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.applyLayout(msg.Width, msg.Height)
@@ -294,6 +301,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentJumpMsg:
 		return m.handleAgentJump(msg)
 
+	case previewTickMsg:
+		return m.handlePreviewTick(msg)
+
+	case previewCapturedMsg:
+		return m.handlePreviewCaptured(msg)
+
+	case keysSentMsg:
+		return m.handleKeysSent(msg)
+
 	case tea.FocusMsg:
 		return m.handleFocus()
 
@@ -318,6 +334,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyMsg:
+		if m.preview.input {
+			return m.handleInputKey(msg)
+		}
 		if m.agentList != nil {
 			return m.handleAgentsKey(msg)
 		}
@@ -374,7 +393,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !key.Matches(msg, m.keys.Help, m.keys.Cancel) {
 		m.clearStatus()
 	}
+	_, previewing := m.pinnedSession()
 	switch {
+	case previewing && key.Matches(msg, m.keys.Input),
+		previewing && m.focus == PaneResponse && msg.String() == "enter":
+		return m.enterInput(), nil
+
+	case previewing && !m.inFlight && key.Matches(msg, m.keys.Cancel):
+		m.clearStatus()
+		return m.closePreview(), nil
+
 	case key.Matches(msg, m.keys.Quit):
 		m.cancelActiveRun()
 		m.cancelWorkflowRun()
@@ -392,11 +420,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.NextPane):
-		m.focus = m.focus.Next()
+		m.focus = m.skipHiddenPane(m.focus.Next(), FocusPane.Next)
 		return m, nil
 
 	case key.Matches(msg, m.keys.PrevPane):
-		m.focus = m.focus.Prev()
+		m.focus = m.skipHiddenPane(m.focus.Prev(), FocusPane.Prev)
 		return m, nil
 
 	case key.Matches(msg, m.keys.FocusSpecs):
@@ -404,7 +432,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.FocusRequest):
-		m.focus = PaneRequest
+		m.focus = m.skipHiddenPane(PaneRequest, FocusPane.Next)
 		return m, nil
 
 	case key.Matches(msg, m.keys.FocusResponse):
@@ -484,6 +512,9 @@ func (m Model) routeFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.requestPane, cmd = m.requestPane.Update(msg)
 		return m, cmd
 	case PaneResponse:
+		if _, previewing := m.pinnedSession(); previewing {
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.responsePane, cmd = m.responsePane.Update(msg)
 		return m, cmd
@@ -517,6 +548,7 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m = m.closePreview()
 	example := m.activeExample(entry)
 	rKey := resultKey(entry, example)
 	req, unknown, err := m.resolveRequest(entry, example, varsSend)
@@ -751,7 +783,9 @@ func (m Model) View() string {
 	respView := m.responsePane.View(m.focus == PaneResponse, m.responseBadge(), m.styles)
 
 	var body string
-	if m.layout.Mode == LayoutSideBySide {
+	if s, ok := m.pinnedSession(); ok {
+		body = m.workbenchPreview(s, specsView)
+	} else if m.layout.Mode == LayoutSideBySide {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, specsView, reqView, respView)
 	} else {
 		body = lipgloss.JoinVertical(lipgloss.Left, specsView, reqView, respView)
@@ -762,6 +796,17 @@ func (m Model) View() string {
 		return lipgloss.JoinVertical(lipgloss.Left, header, body, helpView)
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, m.renderStatus(), helpView)
+}
+
+// workbenchPreview gives the preview the room of both the request and response panes.
+func (m Model) workbenchPreview(s AgentSession, specsView string) string {
+	focused := m.focus == PaneResponse
+	if m.layout.Mode == LayoutSideBySide {
+		view := m.previewView(s, m.layout.Request.Width+m.layout.Response.Width, m.layout.Response.Height, focused)
+		return lipgloss.JoinHorizontal(lipgloss.Top, specsView, view)
+	}
+	view := m.previewView(s, m.layout.Response.Width, m.layout.Request.Height+m.layout.Response.Height, focused)
+	return lipgloss.JoinVertical(lipgloss.Left, specsView, view)
 }
 
 func (m Model) renderHeader() string {

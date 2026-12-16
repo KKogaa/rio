@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	agentsFooter        = "↑↓ move · enter jump · x forget · esc close"
+	agentsFooter        = "↑↓ move · enter jump · i input · x forget · esc close"
 	agentsNoTargetWidth = 60
 	agentsNoAgeWidth    = 80
 )
@@ -58,6 +58,7 @@ func (m Model) handleAgentHandoffResult(msg AgentHandoffResultMsg) (tea.Model, t
 	m.setStatus(text, isErr)
 	if msg.Err == nil {
 		m.agents = append(m.agents, msg.Session)
+		m = m.openPreview(msg.Session.WindowID)
 	}
 	return m, nil
 }
@@ -112,6 +113,8 @@ func (m Model) handleAgentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Cancel), msg.String() == "q":
 		m.agentList = nil
 		return m, nil
+	case key.Matches(msg, m.keys.Input):
+		return m.enterInput(), nil
 	case key.Matches(msg, m.keys.Up):
 		list.cursor = max(list.cursor-1, 0)
 	case key.Matches(msg, m.keys.Down):
@@ -164,26 +167,53 @@ func (m Model) handleAgentJump(msg agentJumpMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) agentsView() string {
-	var b strings.Builder
-	b.WriteString(m.styles.PaneTitleFocus.Render("Agent windows"))
-	b.WriteString("\n\n")
-	if len(m.agents) == 0 {
-		b.WriteString(m.styles.Muted.Render("No agent windows yet. Select an operation and press a."))
+	width := max(m.layout.Width, 20)
+	height := max(m.layout.Height-m.layout.HeaderHeight-1, 6)
+	status := ""
+	if m.statusMsg != "" {
+		status = m.renderStatus()
+		height--
 	}
-	width := max(m.layout.Width-6, 10)
-	for i, session := range m.agents {
-		row := ansi.Truncate(agentRow(session, m.layout.Width), width, "…")
+
+	session, selected := m.listedSession()
+	list := m.agentListBox(width, height)
+	parts := []string{m.renderHeader(), list}
+	if selected {
+		list = m.agentListBox(width, 0)
+		parts = []string{m.renderHeader(), list, m.previewView(session, width, height-lipgloss.Height(list), true)}
+	}
+	if status != "" {
+		parts = append(parts, status)
+	}
+	footer := agentsFooter
+	if m.preview.input {
+		footer = "INPUT · " + m.cfg.AgentInputExitKey + " leave · other keys go to the agent"
+	}
+	parts = append(parts, m.styles.HelpBar.Render(ansi.Truncate(footer, width, "…")))
+	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+}
+
+// agentListBox renders the session rows around the cursor; a zero height fits the rows.
+func (m Model) agentListBox(width, height int) string {
+	rows := []string{m.styles.PaneTitleFocus.Render("Agent windows")}
+	if len(m.agents) == 0 {
+		rows = append(rows, m.styles.Muted.Render("No agent windows yet. Select an operation and press a."))
+	}
+	visible := max(m.layout.Height/4, 1)
+	first := max(m.agentList.cursor-visible+1, 0)
+	last := min(first+visible, len(m.agents))
+	for i := first; i < last; i++ {
+		row := ansi.Truncate(agentRow(m.agents[i], m.layout.Width), max(width-6, 10), "…")
 		if i == m.agentList.cursor {
 			row = m.styles.KeyLabel.Render(row)
 		}
-		b.WriteString(row + "\n")
+		rows = append(rows, row)
 	}
-	box := m.styles.PaneFocused.
-		Width(max(m.layout.Width-2, 20)).
-		Height(max(m.layout.Height-m.layout.HeaderHeight-3, 6)).
-		Render(b.String())
-	help := m.styles.HelpBar.Render(agentsFooter)
-	return lipgloss.JoinVertical(lipgloss.Left, m.renderHeader(), box, help)
+	box := m.styles.Pane.Width(width - 2)
+	if height > 0 {
+		box = box.Height(height - 2)
+	}
+	return box.Render(strings.Join(rows, "\n"))
 }
 
 func agentRow(s AgentSession, width int) string {
