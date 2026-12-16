@@ -156,7 +156,7 @@ func (m Model) jumpToAgent() (tea.Model, tea.Cmd) {
 		m.setStatus("run: tmux attach -t "+session.TmuxSession, false)
 	}
 	deps := m.handoffDeps
-	m.resizer.released = true
+	m.resizer.held = true
 	return m, func() tea.Msg {
 		ctx := context.Background()
 		err := releaseWindow(ctx, deps, session.WindowID)

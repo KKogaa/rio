@@ -15,14 +15,15 @@ type paneSize struct {
 	cols, rows int
 }
 
-// windowResizer keeps one resize in flight so tmux applies them in order.
+// windowResizer keeps one resize in flight so tmux applies them in order. held
+// stops resizing until the user acts in rio again.
 type windowResizer struct {
-	applied  paneSize
-	busy     bool
-	released bool
+	applied paneSize
+	busy    bool
+	held    bool
 }
 
-type windowResizedMsg struct{}
+type windowResizedMsg struct{ err error }
 
 // previewContent is the area inside a preview box of the given outer size.
 func previewContent(width, height int) (cols, rows int) {
@@ -63,7 +64,7 @@ func (m Model) shownPaneSize() (paneSize, bool) {
 // fitWindow resizes the shown agent window when the preview area no longer matches it.
 func (m Model) fitWindow() (Model, tea.Cmd) {
 	size, ok := m.shownPaneSize()
-	if !ok || m.resizer.busy || size == m.resizer.applied {
+	if !ok || m.resizer.busy || m.resizer.held || size == m.resizer.applied {
 		return m, nil
 	}
 	m.resizer = windowResizer{applied: size, busy: true}
@@ -71,30 +72,41 @@ func (m Model) fitWindow() (Model, tea.Cmd) {
 	return m, resizeWindowCmd(m.handoffDeps, size)
 }
 
-// refitAfterJump takes the window back once the user is in rio again.
-func (m Model) refitAfterJump(msg tea.Msg) Model {
-	if !m.resizer.released {
+// refitOnUserAction takes a window back after a jump, or retries a failed resize.
+func (m Model) refitOnUserAction(msg tea.Msg) Model {
+	if !m.resizer.held {
 		return m
 	}
 	switch msg.(type) {
 	case tea.KeyMsg, tea.FocusMsg, tea.WindowSizeMsg:
-		m.resizer.released = false
+		m.resizer.held = false
 		m.resizer.applied = paneSize{}
 	}
 	return m
 }
 
-// resizeWindowCmd only touches the options of the agent window. A failure means
-// the window is gone, which the next capture reports.
+func (m Model) handleWindowResized(msg windowResizedMsg) (tea.Model, tea.Cmd) {
+	m.resizer.busy = false
+	if msg.err != nil {
+		m.resizer.held = true
+		m.setStatus(fmt.Sprintf("could not resize the agent window: %v", msg.err), true)
+	}
+	return m, nil
+}
+
+// resizeWindowCmd only touches the options of the agent window.
 func resizeWindowCmd(deps HandoffDeps, size paneSize) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-		if _, err := deps.RunTmux(ctx, []string{"set-option", "-w", "-t", size.window, "window-size", "manual"}); err != nil {
-			return windowResizedMsg{}
-		}
-		_, _ = deps.RunTmux(ctx, []string{"resize-window", "-t", size.window, "-x", strconv.Itoa(size.cols), "-y", strconv.Itoa(size.rows)})
-		return windowResizedMsg{}
+		return windowResizedMsg{err: resizeWindow(context.Background(), deps, size)}
 	}
+}
+
+func resizeWindow(ctx context.Context, deps HandoffDeps, size paneSize) error {
+	if _, err := deps.RunTmux(ctx, []string{"set-option", "-w", "-t", size.window, "window-size", "manual"}); err != nil {
+		return err
+	}
+	_, err := deps.RunTmux(ctx, []string{"resize-window", "-t", size.window, "-x", strconv.Itoa(size.cols), "-y", strconv.Itoa(size.rows)})
+	return err
 }
 
 // releaseWindow lets the window follow the tmux client viewing it again.

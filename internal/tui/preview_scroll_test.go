@@ -205,3 +205,59 @@ func TestCleanupReleasesResizedWindows(t *testing.T) {
 		t.Errorf("set-option = %q, want %q", options, want)
 	}
 }
+
+func TestJumpInSessionModeKeepsTheWindowReleased(t *testing.T) {
+	e := newHandoffEnv(t, envOpts{})
+	e.key("j")
+	e.fake.subOut = map[string]string{"list-windows": "@7"}
+	e.deliver(e.handoff())
+	e.deliver(e.key("A"))
+	resizes := len(e.tmux("resize-window"))
+
+	e.deliver(e.feed(tea.KeyMsg{Type: tea.KeyEnter}))
+
+	if got := len(e.tmux("resize-window")); got != resizes {
+		t.Errorf("the released window was resized again: %q", e.tmux("resize-window"))
+	}
+}
+
+func TestPreviewReportsAFailedResizeAndRetries(t *testing.T) {
+	e, capture := previewEnv(t, nil)
+	e.fake.subErr = map[string]error{"resize-window": errors.New("boom")}
+
+	e.deliver(capture)
+
+	if got := e.model.StatusMessage(); got != "could not resize the agent window: boom" {
+		t.Errorf("status = %q", got)
+	}
+	if n := len(e.tmux("resize-window")); n != 1 {
+		t.Fatalf("resizes without a user action = %d", n)
+	}
+	e.fake.subErr = nil
+	e.deliver(e.key("3"))
+	if n := len(e.tmux("resize-window")); n != 2 {
+		t.Errorf("resizes after a key = %d", n)
+	}
+}
+
+func TestPreviewFailedOrEmptyHistoryStaysLive(t *testing.T) {
+	for name, fail := range map[string]bool{"failed": true, "empty": false} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := scrollEnv(t)
+			cmd := e.feed(tea.KeyMsg{Type: tea.KeyPgUp})
+			e.fake.subOut["capture-pane"] = ""
+			if fail {
+				e.fake.subErr = map[string]error{"capture-pane": errors.New("boom")}
+			}
+
+			e.deliver(cmd)
+
+			if view := e.model.View(); strings.Contains(view, "[scrolled") || !strings.Contains(view, "line-100") {
+				t.Errorf("view:\n%s", view)
+			}
+			if got := e.model.StatusMessage(); fail != (got == "could not read history: boom") {
+				t.Errorf("status = %q", got)
+			}
+		})
+	}
+}

@@ -40,6 +40,10 @@ func (m Model) handleHistoryCaptured(msg historyCapturedMsg) (tea.Model, tea.Cmd
 		m.setStatus(fmt.Sprintf("could not read history: %v", msg.err), true)
 		return m, nil
 	}
+	if msg.content == "" {
+		m.preview.scroll = previewScroll{}
+		return m, nil
+	}
 	m.preview.scroll.history = msg.content
 	return m.clampScroll(), nil
 }

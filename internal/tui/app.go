@@ -227,7 +227,7 @@ func (m Model) EditorOpen() bool {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.refitAfterJump(msg).update(msg)
+	next, cmd := m.refitOnUserAction(msg).update(msg)
 	return next.(Model).syncPreview(cmd)
 }
 
@@ -314,8 +314,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKeysSent(msg)
 
 	case windowResizedMsg:
-		m.resizer.busy = false
-		return m, nil
+		return m.handleWindowResized(msg)
 
 	case historyCapturedMsg:
 		return m.handleHistoryCaptured(msg)
