@@ -19,7 +19,6 @@ const (
 	vimCommand
 )
 
-// editorAction is what the Model must do after the Editor handled a key.
 type editorAction int
 
 const (
@@ -74,7 +73,6 @@ func newCommandInput() textinput.Model {
 	return in
 }
 
-// Update handles one message and reports what the Model must do next.
 func (e *Editor) Update(msg tea.Msg) (editorAction, tea.Cmd) {
 	if e.saving {
 		return actNone, nil
@@ -139,7 +137,6 @@ func (e *Editor) normalKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
 	return actNone, nil
 }
 
-// chord runs a two-key NORMAL command; unknown pairs do nothing.
 func (e *Editor) chord(keys string) editorAction {
 	switch keys {
 	case "gg":
@@ -196,7 +193,6 @@ func (e *Editor) insertKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
 	return actNone, e.updateInput(key)
 }
 
-// updateInput feeds the focused field; a changed value cancels a pending reset.
 func (e *Editor) updateInput(msg tea.Msg) tea.Cmd {
 	if e.vim == vimCommand {
 		var cmd tea.Cmd
@@ -298,7 +294,6 @@ func (e *Editor) scrollTextarea(direction tea.KeyType) {
 	area.Blur()
 }
 
-// ModeLine shows the mode or the command line, followed by any error or notice.
 func (e *Editor) ModeLine(styles Styles) string {
 	if e.vim == vimCommand {
 		return e.cmdInput.View()

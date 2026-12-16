@@ -41,7 +41,6 @@ func keyMsg(name string) tea.KeyMsg {
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(name)}
 }
 
-// feed sends each key and returns the last action.
 func feed(e *Editor, keys ...string) editorAction {
 	action := actNone
 	for _, k := range keys {

@@ -415,7 +415,6 @@ type fieldRef struct {
 	param int
 }
 
-// fields lists the editable fields in focus order.
 func (e *Editor) fields() []fieldRef {
 	if e.mode == EditorModeNewOp {
 		return []fieldRef{{kind: fieldOpName}, {kind: fieldOpMethod}, {kind: fieldOpURL}}
@@ -496,7 +495,6 @@ func (e *Editor) setFocus(idx int) {
 	e.applyFocus()
 }
 
-// applyFocus shows a cursor only in INSERT mode.
 func (e *Editor) applyFocus() {
 	e.blurAll()
 	if e.vim != vimInsert {

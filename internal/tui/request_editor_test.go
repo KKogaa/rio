@@ -125,19 +125,16 @@ func pressType(m tui.Model, k tea.KeyType) tui.Model {
 	return m
 }
 
-// runCmd types a ':' command in NORMAL mode and runs what it returns.
 func runCmd(m tui.Model, command string) tui.Model {
 	m = typeText(m, command)
 	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	return drainCmds(m, cmd)
 }
 
-// openInsert opens the editor with key and enters INSERT mode.
 func openInsert(m tui.Model, key rune) tui.Model {
 	return pressR(pressR(m, key), 'i')
 }
 
-// leaveAndRun returns from INSERT to NORMAL and runs a ':' command.
 func leaveAndRun(m tui.Model, command string) tui.Model {
 	return runCmd(pressType(m, tea.KeyEsc), command)
 }

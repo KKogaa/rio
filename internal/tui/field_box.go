@@ -59,7 +59,6 @@ func renderFieldBox(b fieldBox, width int, styles Styles) string {
 	return top + "\n" + rest
 }
 
-// windowBoxes returns the lines of the contiguous boxes around focus that fit in height.
 func windowBoxes(boxes []string, focus, height int, styles Styles) []string {
 	heights := make([]int, len(boxes))
 	total := 0
@@ -84,7 +83,6 @@ func windowBoxes(boxes []string, focus, height int, styles Styles) []string {
 	return lines
 }
 
-// fitRange grows a range from focus downwards, then upwards, while it fits.
 func fitRange(heights []int, focus, height int) (first, last int) {
 	first, last = focus, focus
 	used := heights[focus]

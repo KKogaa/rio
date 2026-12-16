@@ -465,7 +465,6 @@ func TestEscDiscardsUnsavedEditsAndLeavesDiskUntouched(t *testing.T) {
 	m := tui.NewModelWith(tui.WithSpecsDir(dir))
 	m = initLoadedModel(t, m, 140, 40)
 
-	// Open case editor, modify case name and server, then discard with :q!
 	m = openInsert(m, 'e')
 	m = clearSingleInput(m)
 	m = typeText(m, "https://changed.example.com")
