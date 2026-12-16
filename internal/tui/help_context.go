@@ -122,3 +122,60 @@ func workflowRunHelp(running bool) bindingSet {
 		helpBinding("esc", "back"),
 	}}
 }
+
+func (m Model) editorHelp() bindingSet {
+	newOp := m.editor.Mode() == EditorModeNewOp
+	switch m.editor.vim {
+	case vimInsert:
+		apply := helpBinding("ctrl+s", "apply")
+		if newOp {
+			apply = helpBinding("ctrl+s", "create")
+		}
+		return bindingSet{
+			short: []key.Binding{helpBinding("esc", "normal"), helpBinding("tab", "next field"), apply},
+			full:  editorFullHelp(newOp),
+		}
+	case vimCommand:
+		return bindingSet{
+			short: []key.Binding{helpBinding("enter", "run"), helpBinding("esc", "cancel")},
+			full:  editorFullHelp(newOp),
+		}
+	}
+	short := []key.Binding{helpBinding("j/k", "field"), helpBinding("i", "insert")}
+	if newOp {
+		short = append(short, helpBinding(":w", "create"))
+	} else {
+		short = append(short, helpBinding(":w", "apply"), helpBinding(":wspec", "save case"))
+	}
+	short = append(short, helpBinding(":q", "quit"), helpBinding("?", "help"))
+	return bindingSet{short: short, full: editorFullHelp(newOp)}
+}
+
+func editorFullHelp(newOp bool) [][]key.Binding {
+	motions := []key.Binding{
+		helpBinding("j/k", "field"),
+		helpBinding("gg/G", "first/last"),
+		helpBinding("tab", "next field"),
+		helpBinding("ctrl+d/u", "scroll"),
+		helpBinding("i/a", "insert"),
+	}
+	write := helpBinding(":w", "apply to rio")
+	if newOp {
+		write = helpBinding(":w", "create")
+	}
+	commands := []key.Binding{
+		write,
+		helpBinding(":wq/ZZ", "apply, close"),
+		helpBinding(":q", "quit"),
+		helpBinding(":q!/ZQ", "discard"),
+		helpBinding("esc", "normal/quit"),
+	}
+	if newOp {
+		return [][]key.Binding{motions, commands}
+	}
+	return [][]key.Binding{motions, commands, {
+		helpBinding(":wspec", "save to spec"),
+		helpBinding(":reset", "from spec"),
+		helpBinding(":e/E", "$EDITOR body"),
+	}}
+}

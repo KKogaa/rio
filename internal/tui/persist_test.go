@@ -33,9 +33,9 @@ func pressDrain(m tui.Model, k tea.KeyType) tui.Model {
 }
 
 func editBody(m tui.Model, body string) tui.Model {
-	m = pressR(m, 'b')
+	m = openInsert(m, 'b')
 	m = typeText(m, body)
-	return pressDrain(m, tea.KeyCtrlS)
+	return leaveAndRun(m, ":wq")
 }
 
 func TestEditedRequestPersistsAcrossRestart(t *testing.T) {
@@ -74,8 +74,8 @@ func TestResetDeletesPersistedEdit(t *testing.T) {
 	m, quit := startRio(t, dir, db)
 	m = editBody(m, `{"n": 9}`)
 	m = pressR(m, 'e')
-	m = pressType(m, tea.KeyCtrlR)
-	pressDrain(m, tea.KeyCtrlS)
+	m = runCmd(m, ":reset")
+	runCmd(m, ":wq")
 	quit()
 
 	m, quit = startRio(t, dir, db)

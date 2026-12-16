@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -81,6 +82,17 @@ type Editor struct {
 	opNameInput   textinput.Model
 	opMethodInput textinput.Model
 	opURLInput    textinput.Model
+
+	vim      vimMode
+	pending  rune
+	cmdInput textinput.Model
+	notice   string
+	// saved holds the field values at open or last apply, for the dirty guard.
+	saved []string
+	// specValues holds the values of a fresh spec editor; nil for New Operation.
+	specValues []string
+	// stored reports that the store holds an override for overrideKey.
+	stored bool
 }
 
 func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir string) *Editor {
@@ -92,11 +104,11 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 	if serverVal == "" {
 		serverVal = initialServerValue(entry.Operation.Servers)
 	}
-	server := newSingleInput("https://api.example.com", serverVal)
+	server := newSingleInput("e.g. https://api.example.com", serverVal)
 
 	params := buildParamFields(entry.Operation, activeExample)
 	extraVal := applyParamOverrides(params, opts.Params)
-	extraParams := newSingleInput("key=value, key2=value2 (optional)", extraVal)
+	extraParams := newSingleInput("e.g. key=value, key2=value2", extraVal)
 
 	cookieFromParams := slices.ContainsFunc(params, func(pf paramField) bool {
 		return pf.in == openapi.ParamInCookie && pf.input.Value() != ""
@@ -105,13 +117,13 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 		delete(req.Headers, "Cookie")
 	}
 	headersVal := initialHeadersValue(entry.Operation, activeExample, req.Headers, resolveErr == nil)
-	headers := newMultiInput("Header-Name: value", headersVal, 3)
+	headers := newMultiInput("e.g. Header-Name: value", headersVal, 3)
 
 	bodyVal := ""
 	if resolveErr == nil && req.Body != nil {
 		bodyVal = formatAnyBody(req.Body)
 	}
-	body := newMultiInput(`{"key": "value"}`, bodyVal, 6)
+	body := newMultiInput(`e.g. {"key": "value"}`, bodyVal, 6)
 	body.MaxHeight = 0
 	body.ShowLineNumbers = true
 
@@ -126,23 +138,27 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 		headersInput:     headers,
 		bodyInput:        body,
 		bodyResolved:     resolveErr == nil,
+		cmdInput:         newCommandInput(),
 	}
 	ed.applyFocus()
+	ed.saved = ed.values()
 	return ed
 }
 
 func NewOperationEditor() *Editor {
 	name := newSingleInput("e.g. listUsers", "")
-	method := newSingleInput("GET", "GET")
-	rawURL := newSingleInput("https://api.example.com/users", "")
+	method := newSingleInput("e.g. GET", "GET")
+	rawURL := newSingleInput("e.g. https://api.example.com/users", "")
 
 	ed := &Editor{
 		mode:          EditorModeNewOp,
 		opNameInput:   name,
 		opMethodInput: method,
 		opURLInput:    rawURL,
+		cmdInput:      newCommandInput(),
 	}
 	ed.applyFocus()
+	ed.saved = ed.values()
 	return ed
 }
 
@@ -158,167 +174,131 @@ func (e *Editor) SetError(msg string) {
 func (e *Editor) SetSize(width, height int) {
 	e.width = width
 	e.height = height
-	inputWidth := max(width-10, 20)
+	inputWidth := max(width-8, 20)
 
+	singleLine := 0
+	for _, ref := range e.fields() {
+		if isTextarea(ref) {
+			e.textArea(ref).SetWidth(inputWidth)
+			continue
+		}
+		e.singleInput(ref).Width = inputWidth
+		singleLine++
+	}
 	if e.mode == EditorModeNewOp {
-		e.opNameInput.Width = inputWidth
-		e.opMethodInput.Width = inputWidth
-		e.opURLInput.Width = inputWidth
 		return
 	}
 
-	e.caseNameInput.Width = inputWidth
-	e.serverInput.Width = inputWidth
-	for i := range e.paramFields {
-		e.paramFields[i].input.Width = inputWidth
-	}
-	e.extraParamsInput.Width = inputWidth
-	e.headersInput.SetWidth(inputWidth)
-	e.bodyInput.SetWidth(inputWidth)
-
-	bodyHeight := max(height-18-len(e.paramFields)*2, 4)
-	e.bodyInput.SetHeight(min(bodyHeight, 10))
-}
-
-func (e *Editor) Update(msg tea.Msg, saveFn func(*Editor) tea.Cmd) tea.Cmd {
-	if e.saving {
-		return nil
-	}
-
-	keyMsg, isKey := msg.(tea.KeyMsg)
-	if !isKey {
-		return e.updateFocusedInput(msg)
-	}
-
-	switch keyMsg.String() {
-	case "ctrl+s":
-		if e.mode == EditorModeNewOp {
-			return saveFn(e)
-		}
-		return nil
-	case "ctrl+w":
-		if e.mode == EditorModeCase {
-			return saveFn(e)
-		}
-		return nil
-	case "tab", "ctrl+n":
-		e.moveFocus(1)
-		return nil
-	case "shift+tab", "ctrl+p":
-		e.moveFocus(-1)
-		return nil
-	case "down":
-		if !e.isFocusedTextarea() {
-			e.moveFocus(1)
-			return nil
-		}
-	case "up":
-		if !e.isFocusedTextarea() {
-			e.moveFocus(-1)
-			return nil
-		}
-	case "enter":
-		if e.mode == EditorModeNewOp {
-			if e.focusIndex == e.fieldCount()-1 {
-				return saveFn(e)
-			}
-			e.moveFocus(1)
-			return nil
-		}
-		if !e.isFocusedTextarea() {
-			e.moveFocus(1)
-			return nil
-		}
-	}
-
-	e.validationErr = ""
-	return e.updateFocusedInput(msg)
+	const headerHeight, headersBoxHeight, bodyBorders = 4, 5, 2
+	bodyHeight := height - headerHeight - 3*singleLine - headersBoxHeight - bodyBorders
+	e.bodyInput.SetHeight(min(max(bodyHeight, 3), 15))
 }
 
 func (e *Editor) View(styles Styles) string {
-	innerWidth := max(e.width-4, 20)
-	var b strings.Builder
-
-	if e.mode == EditorModeNewOp {
-		e.renderNewOpBody(&b, innerWidth, styles)
-	} else {
-		e.renderCaseBody(&b, innerWidth, styles)
-	}
-
-	if e.validationErr != "" {
-		b.WriteString("\n")
-		b.WriteString(styles.ErrorTitle.Render("! Validation error: "))
-		b.WriteString(styles.ErrorBody.Render(wrapLine(e.validationErr, max(innerWidth-20, 12))))
-		b.WriteString("\n")
-	}
-
-	if e.saving {
-		b.WriteString("\n")
-		b.WriteString(styles.Muted.Render("Saving..."))
-		b.WriteString("\n")
-	}
-
-	return styles.PaneFocused.
-		Width(max(e.width-2, 20)).
-		Height(max(e.height-2, 8)).
-		Render(b.String())
+	header := e.headerLines(styles)
+	boxes := e.renderBoxes(styles)
+	available := max(e.height-len(header), 3)
+	body := strings.Join(append(header, windowBoxes(boxes, e.focusIndex, available, styles)...), "\n")
+	// Padding keeps the mode line at the bottom of the screen.
+	return lipgloss.NewStyle().Height(e.height).Render(body)
 }
 
-func (e *Editor) HelpLine(styles Styles) string {
+func (e *Editor) headerLines(styles Styles) []string {
+	width := max(e.width, 20)
 	if e.mode == EditorModeNewOp {
-		return styles.HelpBar.Render("tab/↑/↓ next field • enter/ctrl+s save • esc discard • ctrl+c quit")
-	}
-	return styles.HelpBar.Render("tab fields • ^s apply • ^w save case • ^o $EDITOR • ^r reset • esc discard")
-}
-
-func (e *Editor) renderCaseBody(b *strings.Builder, innerWidth int, styles Styles) {
-	op := e.entry.Operation
-	title := fmt.Sprintf("Edit Request — %s %s → %s", strings.ToUpper(op.Method), op.Path, e.targetLabel)
-	b.WriteString(styles.PaneTitleFocus.Render(ansi.Truncate(title, innerWidth, "…")))
-	b.WriteString("\n\n")
-
-	idx := 0
-	writeFieldBlock(b, "Case Name * (ctrl+w save as case only)", e.focusIndex == idx, e.caseNameInput.View(), styles)
-	idx++
-	writeFieldBlock(b, "Server URL *", e.focusIndex == idx, e.serverInput.View(), styles)
-	idx++
-
-	for i := range e.paramFields {
-		pf := e.paramFields[i]
-		label := fmt.Sprintf("Param %s (%s)", pf.name, pf.in)
-		if pf.required {
-			label += " *"
+		return []string{
+			ansi.Truncate(e.titleLine("New Operation", styles), width, "…"),
+			ansi.Truncate(styles.Muted.Render("adds to a rio-owned OpenAPI document"), width, "…"),
+			"",
 		}
-		writeFieldBlock(b, label, e.focusIndex == idx, pf.input.View(), styles)
-		idx++
 	}
-
-	writeFieldBlock(b, "Extra Params (k=v)", e.focusIndex == idx, e.extraParamsInput.View(), styles)
-	idx++
-	writeFieldBlock(b, "Headers (Key: Value per line · merged over spec headers; deleting a line keeps the spec header)", e.focusIndex == idx, e.headersInput.View(), styles)
-	idx++
-	writeFieldBlock(b, e.bodyLabel(), e.focusIndex == idx, e.bodyInput.View(), styles)
+	op := e.entry.Operation
+	method := strings.ToUpper(op.Method)
+	request := styles.MethodStyle(method).Render(method) + " " + op.Path
+	if op.OperationID != "" {
+		request += " · " + op.OperationID
+	}
+	request += " · doc: " + e.entry.DocLabel
+	return []string{
+		ansi.Truncate(e.titleLine("Edit Request", styles), width, "…"),
+		ansi.Truncate(request, width, "…"),
+		ansi.Truncate(styles.Muted.Render(":wspec target → "+e.targetLabel), width, "…"),
+		"",
+	}
 }
 
-func (e *Editor) renderNewOpBody(b *strings.Builder, innerWidth int, styles Styles) {
-	title := "New Operation — add to rio-owned OpenAPI document"
-	b.WriteString(styles.PaneTitleFocus.Render(ansi.Truncate(title, innerWidth, "…")))
-	b.WriteString("\n\n")
-
-	writeFieldBlock(b, "Operation Name *", e.focusIndex == 0, e.opNameInput.View(), styles)
-	writeFieldBlock(b, "Method *", e.focusIndex == 1, e.opMethodInput.View(), styles)
-	writeFieldBlock(b, "URL *", e.focusIndex == 2, e.opURLInput.View(), styles)
+func (e *Editor) titleLine(title string, styles Styles) string {
+	line := styles.PaneTitleFocus.Render(title)
+	if e.dirty() {
+		line += "  " + styles.FieldChanged.Render("[+] unsaved")
+	}
+	if e.stored {
+		line += "  " + styles.Muted.Render("● edited — saved in rio, spec unchanged")
+	}
+	return line
 }
 
-func writeFieldBlock(b *strings.Builder, label string, focused bool, view string, styles Styles) {
-	if focused {
-		b.WriteString(styles.KeyLabel.Render("▸ " + label))
-	} else {
-		b.WriteString(styles.SectionLabel.Render("  " + label))
+func (e *Editor) renderBoxes(styles Styles) []string {
+	refs := e.fields()
+	boxes := make([]string, len(refs))
+	for i, ref := range refs {
+		box := fieldBox{title: e.fieldTitle(ref), changed: e.differsFromSpec(i), state: boxIdle}
+		if i == e.focusIndex {
+			box.state = e.focusedBoxState()
+		}
+		box.body = e.fieldView(ref)
+		boxes[i] = renderFieldBox(box, max(e.width, 24), styles)
 	}
-	b.WriteString("\n")
-	b.WriteString(view)
-	b.WriteString("\n")
+	return boxes
+}
+
+func (e *Editor) focusedBoxState() boxState {
+	if e.vim == vimInsert {
+		return boxInsert
+	}
+	return boxFocused
+}
+
+func (e *Editor) differsFromSpec(idx int) bool {
+	if idx >= len(e.specValues) || e.fields()[idx].kind == fieldCaseName {
+		return false
+	}
+	return e.value(e.fields()[idx]) != e.specValues[idx]
+}
+
+func (e *Editor) fieldView(ref fieldRef) string {
+	if isTextarea(ref) {
+		return e.textArea(ref).View()
+	}
+	return e.singleInput(ref).View()
+}
+
+func (e *Editor) fieldTitle(ref fieldRef) string {
+	switch ref.kind {
+	case fieldServer:
+		return "Server URL *"
+	case fieldParam:
+		pf := e.paramFields[ref.param]
+		title := fmt.Sprintf("Param %s (%s)", pf.name, pf.in)
+		if pf.required {
+			title += " *"
+		}
+		return title
+	case fieldExtraParams:
+		return "Extra params · key=value, comma separated"
+	case fieldHeaders:
+		return "Headers · Key: Value per line · merged over spec headers"
+	case fieldBody:
+		return e.bodyLabel()
+	case fieldCaseName:
+		return "Case name · used only by :wspec"
+	case fieldOpName:
+		return "Operation name *"
+	case fieldOpMethod:
+		return "Method *"
+	default:
+		return "URL *"
+	}
 }
 
 func (e *Editor) validateAndBuildCase() (openapi.CaseSpec, error) {
@@ -416,114 +396,140 @@ func (e *Editor) validateAndBuildNewOp() (string, openapi.OperationSpec, error) 
 	}, nil
 }
 
-func (e *Editor) fieldCount() int {
-	if e.mode == EditorModeNewOp {
-		return 3
-	}
-	return 5 + len(e.paramFields)
+type fieldKind int
+
+const (
+	fieldServer fieldKind = iota
+	fieldParam
+	fieldExtraParams
+	fieldHeaders
+	fieldBody
+	fieldCaseName
+	fieldOpName
+	fieldOpMethod
+	fieldOpURL
+)
+
+type fieldRef struct {
+	kind  fieldKind
+	param int
 }
 
-func (e *Editor) isFocusedTextarea() bool {
+// fields lists the editable fields in focus order.
+func (e *Editor) fields() []fieldRef {
 	if e.mode == EditorModeNewOp {
-		return false
+		return []fieldRef{{kind: fieldOpName}, {kind: fieldOpMethod}, {kind: fieldOpURL}}
 	}
-	headersIdx := 3 + len(e.paramFields)
-	return e.focusIndex >= headersIdx
+	refs := []fieldRef{{kind: fieldServer}}
+	for i := range e.paramFields {
+		refs = append(refs, fieldRef{kind: fieldParam, param: i})
+	}
+	return append(refs,
+		fieldRef{kind: fieldExtraParams},
+		fieldRef{kind: fieldHeaders},
+		fieldRef{kind: fieldBody},
+		fieldRef{kind: fieldCaseName},
+	)
+}
+
+func (e *Editor) focusedRef() fieldRef {
+	return e.fields()[e.focusIndex]
+}
+
+func (e *Editor) indexOf(kind fieldKind) int {
+	return slices.IndexFunc(e.fields(), func(r fieldRef) bool { return r.kind == kind })
+}
+
+func isTextarea(ref fieldRef) bool {
+	return ref.kind == fieldHeaders || ref.kind == fieldBody
+}
+
+func (e *Editor) singleInput(ref fieldRef) *textinput.Model {
+	switch ref.kind {
+	case fieldServer:
+		return &e.serverInput
+	case fieldParam:
+		return &e.paramFields[ref.param].input
+	case fieldExtraParams:
+		return &e.extraParamsInput
+	case fieldCaseName:
+		return &e.caseNameInput
+	case fieldOpName:
+		return &e.opNameInput
+	case fieldOpMethod:
+		return &e.opMethodInput
+	default:
+		return &e.opURLInput
+	}
+}
+
+func (e *Editor) textArea(ref fieldRef) *textarea.Model {
+	if ref.kind == fieldHeaders {
+		return &e.headersInput
+	}
+	return &e.bodyInput
+}
+
+func (e *Editor) value(ref fieldRef) string {
+	if isTextarea(ref) {
+		return e.textArea(ref).Value()
+	}
+	return e.singleInput(ref).Value()
+}
+
+func (e *Editor) values() []string {
+	refs := e.fields()
+	values := make([]string, len(refs))
+	for i, ref := range refs {
+		values[i] = e.value(ref)
+	}
+	return values
 }
 
 func (e *Editor) moveFocus(delta int) {
-	count := e.fieldCount()
-	e.focusIndex = (e.focusIndex + delta + count) % count
+	count := len(e.fields())
+	e.setFocus((e.focusIndex + delta + count) % count)
+}
+
+func (e *Editor) setFocus(idx int) {
+	e.focusIndex = min(max(idx, 0), len(e.fields())-1)
 	e.applyFocus()
 }
 
+// applyFocus shows a cursor only in INSERT mode.
 func (e *Editor) applyFocus() {
-	if e.mode == EditorModeNewOp {
-		e.opNameInput.Blur()
-		e.opMethodInput.Blur()
-		e.opURLInput.Blur()
-		switch e.focusIndex {
-		case 0:
-			e.opNameInput.Focus()
-		case 1:
-			e.opMethodInput.Focus()
-		case 2:
-			e.opURLInput.Focus()
-		}
+	e.blurAll()
+	if e.vim != vimInsert {
 		return
 	}
-
-	e.blurCaseInputs()
-	e.focusCaseInput(e.focusIndex)
-}
-
-func (e *Editor) blurCaseInputs() {
-	e.caseNameInput.Blur()
-	e.serverInput.Blur()
-	for i := range e.paramFields {
-		e.paramFields[i].input.Blur()
+	ref := e.focusedRef()
+	if isTextarea(ref) {
+		e.textArea(ref).Focus()
+		return
 	}
-	e.extraParamsInput.Blur()
-	e.headersInput.Blur()
-	e.bodyInput.Blur()
+	e.singleInput(ref).Focus()
 }
 
-func (e *Editor) focusCaseInput(idx int) {
-	paramCount := len(e.paramFields)
-	switch {
-	case idx == 0:
-		e.caseNameInput.Focus()
-	case idx == 1:
-		e.serverInput.Focus()
-	case idx >= 2 && idx < 2+paramCount:
-		e.paramFields[idx-2].input.Focus()
-	case idx == 2+paramCount:
-		e.extraParamsInput.Focus()
-	case idx == 3+paramCount:
-		e.headersInput.Focus()
-	case idx == 4+paramCount:
-		e.bodyInput.Focus()
+func (e *Editor) blurAll() {
+	for _, ref := range e.fields() {
+		if isTextarea(ref) {
+			e.textArea(ref).Blur()
+			continue
+		}
+		e.singleInput(ref).Blur()
 	}
 }
 
 func (e *Editor) updateFocusedInput(msg tea.Msg) tea.Cmd {
-	if e.mode == EditorModeNewOp {
-		return e.updateNewOpInput(msg)
-	}
-	return e.updateCaseInput(msg)
-}
-
-func (e *Editor) updateNewOpInput(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
-	switch e.focusIndex {
-	case 0:
-		e.opNameInput, cmd = e.opNameInput.Update(msg)
-	case 1:
-		e.opMethodInput, cmd = e.opMethodInput.Update(msg)
-	case 2:
-		e.opURLInput, cmd = e.opURLInput.Update(msg)
+	ref := e.focusedRef()
+	if isTextarea(ref) {
+		area := e.textArea(ref)
+		*area, cmd = area.Update(msg)
+		return cmd
 	}
-	return cmd
-}
-
-func (e *Editor) updateCaseInput(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	paramCount := len(e.paramFields)
-	switch {
-	case e.focusIndex == 0:
-		e.caseNameInput, cmd = e.caseNameInput.Update(msg)
-	case e.focusIndex == 1:
-		e.serverInput, cmd = e.serverInput.Update(msg)
-	case e.focusIndex >= 2 && e.focusIndex < 2+paramCount:
-		idx := e.focusIndex - 2
-		e.paramFields[idx].input, cmd = e.paramFields[idx].input.Update(msg)
-	case e.focusIndex == 2+paramCount:
-		e.extraParamsInput, cmd = e.extraParamsInput.Update(msg)
-	case e.focusIndex == 3+paramCount:
-		e.headersInput, cmd = e.headersInput.Update(msg)
-	case e.focusIndex == 4+paramCount:
-		e.bodyInput, cmd = e.bodyInput.Update(msg)
-	}
+	input := e.singleInput(ref)
+	*input, cmd = input.Update(msg)
 	return cmd
 }
 
@@ -683,6 +689,7 @@ func newSingleInput(placeholder, value string) textinput.Model {
 	in.Placeholder = placeholder
 	in.SetValue(value)
 	in.Prompt = ""
+	in.PlaceholderStyle = DefaultStyles().Placeholder
 	return in
 }
 
@@ -693,6 +700,8 @@ func newMultiInput(placeholder, value string, height int) textarea.Model {
 	ta.SetHeight(height)
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
+	ta.FocusedStyle.Placeholder = DefaultStyles().Placeholder
+	ta.BlurredStyle.Placeholder = DefaultStyles().Placeholder
 	return ta
 }
 
@@ -723,7 +732,7 @@ func buildParamFields(op openapi.Operation, activeExample string) []paramField {
 			name:     p.Name,
 			in:       p.In,
 			required: required,
-			input:    newSingleInput(p.Name, val),
+			input:    newSingleInput("e.g. "+p.Name, val),
 		})
 	}
 
@@ -736,7 +745,7 @@ func buildParamFields(op openapi.Operation, activeExample string) []paramField {
 			name:     name,
 			in:       openapi.ParamInPath,
 			required: true,
-			input:    newSingleInput(name, ""),
+			input:    newSingleInput("e.g. "+name, ""),
 		})
 	}
 

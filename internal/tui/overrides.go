@@ -58,37 +58,27 @@ func (m Model) openRequestEditor(focusBody bool) (tea.Model, tea.Cmd) {
 	ed := newTemplateEditor(entry, m.resolveOptions(entry, example), m.specsDir)
 	ed.setSpecBaseline(m.specResolveOptions(entry, example))
 	ed.overrideKey = resultKey(entry, example)
+	_, ed.stored = m.overrides[ed.overrideKey]
 	if focusBody {
 		ed.focusBody()
 	}
 	if m.layout.Width > 0 && m.layout.Height > 0 {
-		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
+		ed.SetSize(m.layout.Width, m.editorHeight())
 	}
 	m.editor = ed
 	return m, nil
 }
 
-func (m Model) handleRequestEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+// applyEditorOverride writes the case editor to the rio store, never to the spec.
+func (m Model) applyEditorOverride(closeAfter bool) (tea.Model, tea.Cmd) {
 	ed := m.editor
-	if ed == nil || ed.Mode() != EditorModeCase || ed.saving {
-		return m, nil, false
+	if !ed.dirty() && !ed.resetRequested {
+		ed.notice = "no changes"
+		if closeAfter {
+			m.editor = nil
+		}
+		return m, nil
 	}
-	switch msg.String() {
-	case "ctrl+s":
-		next, cmd := m.applyEditorOverride()
-		return next, cmd, true
-	case "ctrl+o":
-		next, cmd := m.openExternalEditor()
-		return next, cmd, true
-	case "ctrl+r":
-		ed.resetFromSpec()
-		return m, nil, true
-	}
-	return m, nil, false
-}
-
-func (m Model) applyEditorOverride() (tea.Model, tea.Cmd) {
-	ed := m.editor
 	opKey, caseName, _ := strings.Cut(ed.overrideKey, "\x00")
 	var persist tea.Cmd
 	if ed.resetRequested {
@@ -104,8 +94,12 @@ func (m Model) applyEditorOverride() (tea.Model, tea.Cmd) {
 		m.overrides[ed.overrideKey] = o
 		persist = m.saveOverrideCmd(o)
 	}
-	m.editor = nil
 	m.syncSelectedContent(false)
+	if closeAfter {
+		m.editor = nil
+		return m, persist
+	}
+	ed.markApplied()
 	return m, persist
 }
 
@@ -115,11 +109,11 @@ func (e *Editor) setSpecBaseline(opts openapi.ResolveOptions) {
 	if e.specServer == "" {
 		e.specServer = initialServerValue(e.entry.Operation.Servers)
 	}
+	e.specValues = newTemplateEditor(e.entry, opts, "").values()
 }
 
 func (e *Editor) focusBody() {
-	e.focusIndex = e.fieldCount() - 1
-	e.applyFocus()
+	e.setFocus(e.indexOf(fieldBody))
 }
 
 func (e *Editor) resetFromSpec() {

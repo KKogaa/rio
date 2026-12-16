@@ -229,7 +229,7 @@ func TestEditedTemplateRequestSendsExpandedValues(t *testing.T) {
 	m = newEnv(m, "dev", devVars(rec.srv.URL))
 
 	m = pressR(m, 'e')
-	m = pressDrain(m, tea.KeyCtrlS)
+	m = runCmd(m, ":wq")
 	if m.EditorOpen() {
 		t.Fatalf("apply failed:\n%s", m.View())
 	}

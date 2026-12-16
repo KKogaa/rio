@@ -141,41 +141,43 @@ func TestEditCaseSavesToOwnedDocUpdatesListAndReexecutes(t *testing.T) {
 		t.Fatalf("expected editor to open on 'e'")
 	}
 
-	// Field 0: Case Name
-	m = typeText(m, "vip-update")
-
-	// Field 1: Server URL -> change to httptest server
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	// Field 0: Server URL -> change to httptest server
+	m = pressR(m, 'i')
 	m = clearSingleInput(m)
 	m = typeText(m, server.URL)
 
-	// Field 2: Param id (path, required)
+	// Field 1: Param id (path, required)
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	m = clearSingleInput(m)
 	m = typeText(m, "99")
 
-	// Field 3: Param tag (query)
+	// Field 2: Param tag (query)
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	m = clearSingleInput(m)
 	m = typeText(m, "vip")
 
-	// Field 4: Extra Params (skip)
+	// Field 3: Extra Params (skip)
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 
-	// Field 5: Headers
+	// Field 4: Headers
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	m = clearTextArea(m, 80)
 	m = typeText(m, "Content-Type: application/json")
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = typeText(m, "X-Trace: edited-trace")
 
-	// Field 6: Body
+	// Field 5: Body
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	m = clearTextArea(m, 80)
 	m = typeText(m, `{"name":"Nori","vip":true}`)
 
-	// Save with ctrl+w
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+	// Field 6: Case Name
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	m = typeText(m, "vip-update")
+
+	m = pressType(m, tea.KeyEsc)
+	m = typeText(m, ":wspec")
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatalf("expected save cmd, got nil; view:\n%s", m.View())
 	}
@@ -254,19 +256,23 @@ func TestEditCaseOnUnownedContractWritesCompanionAndPreservesContractBytes(t *te
 		t.Fatalf("expected companion target hint in editor view, got:\n%s", m.View())
 	}
 
-	// Change Case Name to "bird"
-	m = clearSingleInput(m)
-	m = typeText(m, "bird")
-
-	// Move to Body (Server -> ExtraParams -> Headers -> Body = 4 tabs)
-	for range 4 {
+	// Move to Body (ExtraParams -> Headers -> Body = 3 tabs)
+	m = pressR(m, 'i')
+	for range 3 {
 		m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	}
 	m = clearTextArea(m, 120)
 	m = typeText(m, `{"name":"Kiwi","species":"bird"}`)
 
+	// Change Case Name to "bird"
+	m = pressType(m, tea.KeyTab)
+	m = clearSingleInput(m)
+	m = typeText(m, "bird")
+
 	// Save
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+	m = pressType(m, tea.KeyEsc)
+	m = typeText(m, ":wspec")
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatalf("expected save cmd, view:\n%s", m.View())
 	}
@@ -316,6 +322,7 @@ func TestNewOperationActionCreatesOwnedDocAddsAndSelectsOperation(t *testing.T) 
 	}
 
 	// Name
+	m = pressR(m, 'i')
 	m = typeText(m, "createOrder")
 	// Method
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
@@ -366,13 +373,14 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 		{
 			name: "invalid JSON body for JSON content type",
 			mutate: func(m tui.Model) tui.Model {
-				m = typeText(m, "bad-json-case")
-				// Tab to Body: Server(1), id(2), tag(3), Extra(4), Headers(5), Body(6)
-				for range 6 {
+				// Tab to Body: id(1), tag(2), Extra(3), Headers(4), Body(5)
+				for range 5 {
 					m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 				}
 				m = clearTextArea(m, 80)
-				return typeText(m, `{"broken":`)
+				m = typeText(m, `{"broken":`)
+				m = pressType(m, tea.KeyTab) // case name
+				return typeText(m, "bad-json-case")
 			},
 			wantErr:   "invalid JSON at",
 			wantDraft: "bad-json-case",
@@ -380,8 +388,9 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 		{
 			name: "empty server URL",
 			mutate: func(m tui.Model) tui.Model {
+				m = pressType(m, tea.KeyShiftTab) // case name
 				m = typeText(m, "no-server-case")
-				m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
+				m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab}) // server
 				return clearSingleInput(m)
 			},
 			wantErr:   "server URL is required",
@@ -390,6 +399,7 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 		{
 			name: "required parameter left empty",
 			mutate: func(m tui.Model) tui.Model {
+				m = pressType(m, tea.KeyShiftTab) // case name
 				m = typeText(m, "missing-id-case")
 				m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab}) // server
 				m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab}) // id (required path param)
@@ -413,9 +423,11 @@ func TestValidationErrorsPreserveDraftAndWriteNothing(t *testing.T) {
 			m = initLoadedModel(t, m, 140, 40)
 
 			m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-			m = tc.mutate(m)
+			m = tc.mutate(pressR(m, 'i'))
 
-			m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+			m = pressType(m, tea.KeyEsc)
+			m = typeText(m, ":wspec")
+			m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 			if cmd != nil {
 				t.Fatalf("expected nil cmd on validation error, got non-nil cmd")
 			}
@@ -453,14 +465,16 @@ func TestEscDiscardsUnsavedEditsAndLeavesDiskUntouched(t *testing.T) {
 	m := tui.NewModelWith(tui.WithSpecsDir(dir))
 	m = initLoadedModel(t, m, 140, 40)
 
-	// Open case editor, modify case name and server, then press esc
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	m = typeText(m, "discard-me")
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	// Open case editor, modify case name and server, then discard with :q!
+	m = openInsert(m, 'e')
 	m = clearSingleInput(m)
 	m = typeText(m, "https://changed.example.com")
+	m = pressType(m, tea.KeyShiftTab)
+	m = typeText(m, "discard-me")
 
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = pressType(m, tea.KeyEsc)
+	m = typeText(m, ":q!")
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd != nil {
 		t.Fatalf("expected nil cmd on esc discard")
 	}
@@ -480,9 +494,9 @@ func TestEscDiscardsUnsavedEditsAndLeavesDiskUntouched(t *testing.T) {
 	}
 
 	// Also verify esc discards new-operation editor without creating rio.yaml
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = openInsert(m, 'n')
 	m = typeText(m, "tempOp")
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = leaveAndRun(m, ":q!")
 	if m.EditorOpen() {
 		t.Fatalf("expected new-op editor closed after esc")
 	}
@@ -509,6 +523,7 @@ func TestNewOperationAddsToExistingOwnedDocAndValidatesInput(t *testing.T) {
 	}
 
 	// Fill valid fields
+	m = pressR(m, 'i')
 	m = typeText(m, "listPets")
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab}) // method (defaults to GET)
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab}) // URL
@@ -561,15 +576,19 @@ paths:
 	m = initLoadedModel(t, m, 140, 40)
 
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	m = typeText(m, "plain-note")
-	// Tab to Body (Server=1, Extra=2, Headers=3, Body=4)
-	for range 4 {
+	// Tab to Body (Extra=1, Headers=2, Body=3)
+	m = pressR(m, 'i')
+	for range 3 {
 		m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyTab})
 	}
 	m = clearTextArea(m, 40)
 	m = typeText(m, "hello plain text body")
 
-	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlW})
+	m = pressType(m, tea.KeyTab) // case name
+	m = typeText(m, "plain-note")
+	m = pressType(m, tea.KeyEsc)
+	m = typeText(m, ":wspec")
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatalf("expected plain text body to pass validation, view:\n%s", m.View())
 	}

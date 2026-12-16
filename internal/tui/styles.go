@@ -31,6 +31,13 @@ type Styles struct {
 	MethodDelete   lipgloss.Style
 	MethodOther    lipgloss.Style
 	HelpBar        lipgloss.Style
+	FieldIdle      lipgloss.Style
+	FieldFocus     lipgloss.Style
+	FieldInsert    lipgloss.Style
+	FieldChanged   lipgloss.Style
+	Placeholder    lipgloss.Style
+	ModeNormal     lipgloss.Style
+	ModeInsert     lipgloss.Style
 }
 
 func DefaultStyles() Styles {
@@ -106,6 +113,28 @@ func DefaultStyles() Styles {
 			Foreground(lipgloss.Color("177")),
 		HelpBar: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("244")),
+		FieldIdle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("240")),
+		FieldFocus: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("63")),
+		FieldInsert: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("42")),
+		FieldChanged: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("214")),
+		Placeholder: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("240")).
+			Faint(true).
+			Italic(true),
+		ModeNormal: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("230")).
+			Background(lipgloss.Color("63")),
+		ModeInsert: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("230")).
+			Background(lipgloss.Color("42")),
 	}
 }
 

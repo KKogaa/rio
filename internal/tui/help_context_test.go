@@ -56,9 +56,16 @@ func TestEachViewHasFooter(t *testing.T) {
 	}
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
 	m = typeText(m, "e")
-	if !strings.Contains(m.View(), "esc discard") {
-		t.Errorf("editor footer missing")
+	for _, want := range []string{"-- NORMAL --", ":q quit"} {
+		if !strings.Contains(m.View(), want) {
+			t.Errorf("editor footer missing %q", want)
+		}
 	}
+	m = typeText(m, "i")
+	if v := m.View(); !strings.Contains(v, "-- INSERT --") || !strings.Contains(v, "esc normal") || strings.Contains(v, ":q quit") {
+		t.Errorf("insert footer wrong:\n%s", v)
+	}
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
 	m = typeText(m, "c")
 	if !strings.Contains(m.View(), "esc back") {
