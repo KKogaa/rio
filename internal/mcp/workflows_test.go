@@ -236,15 +236,15 @@ func TestRunWorkflowHostGuard(t *testing.T) {
 	})
 	t.Run("saved server is refused without saved edits", func(t *testing.T) {
 		e := newFlowEnv(t, nil)
-		e.writeWorkflow(t, "flow", "steps:\n  - {name: login, project: PROJECT, operation: login, saved_edits: false, extract: {token: $.token}}\n")
+		e.writeWorkflow(t, "flow", "steps:\n  - {name: login, project: PROJECT, operation: readItem, saved_edits: false, params: {to: \""+e.other.URL+"\"}}\n")
 		if err := e.store.PutDocServer(context.Background(), e.project, "flow.yaml", e.other.URL); err != nil {
 			t.Fatal(err)
 		}
 
-		e.run(t, map[string]any{"name": "flow"})
+		step := e.run(t, map[string]any{"name": "flow"}).Steps[0]
 
-		if e.otherHits.Load() != 0 || e.apiHits.Load() != 1 {
-			t.Fatalf("hits: api %d other %d", e.apiHits.Load(), e.otherHits.Load())
+		if step.ErrorKind != workflow.ErrorHost || e.otherHits.Load() != 0 || e.apiHits.Load() != 1 {
+			t.Fatalf("step = %+v, hits: api %d other %d", step, e.apiHits.Load(), e.otherHits.Load())
 		}
 	})
 	t.Run("allow-host", func(t *testing.T) {
