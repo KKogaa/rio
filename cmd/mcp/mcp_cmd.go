@@ -11,6 +11,7 @@ import (
 	"github.com/KKogaa/rio/internal/config"
 	riomcp "github.com/KKogaa/rio/internal/mcp"
 	"github.com/KKogaa/rio/internal/store"
+	"github.com/KKogaa/rio/internal/workflow"
 	"github.com/spf13/cobra"
 )
 
@@ -70,6 +71,10 @@ func NewCommand(opts Options) *cobra.Command {
 				Logger:       slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
 				MinSecretLen: cfg.MinScrubbedSecretLen,
 			}
+			serveOpts.WorkflowsDir, err = workflowsDir(workDir, cfg.WorkflowsDir)
+			if err != nil {
+				serveOpts.Logger.Warn("workflows are unavailable", "error", err)
+			}
 			st, err := openStore(cmd.Context())
 			if err != nil {
 				serveOpts.Logger.Warn("environments and saved edits are unavailable", "error", err)
@@ -92,6 +97,14 @@ func NewCommand(opts Options) *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to a rio config file")
 
 	return cmd
+}
+
+func workflowsDir(workDir, configured string) (string, error) {
+	dir, err := workflow.ResolveDir(configured, "")
+	if err != nil || filepath.IsAbs(dir) {
+		return dir, err
+	}
+	return filepath.Join(workDir, dir), nil
 }
 
 func openStore(ctx context.Context) (*store.Store, error) {

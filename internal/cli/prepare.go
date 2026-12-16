@@ -38,6 +38,8 @@ type PreparedProjectSend struct {
 	Secrets []env.Var
 	Vars    map[string]string
 	EnvVars map[string]string
+	// SavedServer is the document's saved server override, when it applies.
+	SavedServer string
 }
 
 // PrepareProjectSend loads the operation, applies the saved edit and the
@@ -63,7 +65,12 @@ func PrepareProjectSend(ctx context.Context, st *store.Store, in ProjectSendInpu
 	call := in.Overlay
 	call.Example = in.Case
 	built, err := project.Build(BuildInput{Document: relPath, Doc: doc, Operation: op, Call: call, SavedEdits: in.SavedEdits})
+	savedServer := ""
+	if in.SavedEdits {
+		savedServer = environment.servers[relPath]
+	}
 	return PreparedProjectSend{
+		SavedServer:  savedServer,
 		PreparedSend: PreparedSend{Document: doc, RelPath: relPath, Operation: op, Request: built.Send},
 		Echo:         built.Echo,
 		Env:          project.EnvName,

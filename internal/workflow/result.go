@@ -54,6 +54,8 @@ type StepResult struct {
 	Error      string               `json:"error,omitempty"`
 	ErrorKind  ErrorKind            `json:"error_kind,omitempty"`
 	DurationMS int64                `json:"duration_ms"`
+	// BodyTruncated is set by callers that cut the response body.
+	BodyTruncated bool `json:"body_truncated,omitempty"`
 }
 
 type CheckResult struct {

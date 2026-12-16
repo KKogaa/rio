@@ -182,7 +182,7 @@ func wantError(t *testing.T, res *sdk.CallToolResult, substrs ...string) {
 	}
 }
 
-func TestListToolsReturnsSixToolsWithSchemas(t *testing.T) {
+func TestListToolsReturnsEightToolsWithSchemas(t *testing.T) {
 	e := newEnv(t, nil)
 	res, err := e.cs.ListTools(context.Background(), nil)
 	if err != nil {
@@ -195,13 +195,13 @@ func TestListToolsReturnsSixToolsWithSchemas(t *testing.T) {
 			t.Fatalf("tool %s has no input schema", tool.Name)
 		}
 	}
-	for _, name := range []string{"list_operations", "get_operation", "send_operation", "get_last_response", "save_case", "list_environments"} {
+	for _, name := range []string{"list_operations", "get_operation", "send_operation", "get_last_response", "save_case", "list_environments", "list_workflows", "run_workflow"} {
 		if !got[name] {
 			t.Fatalf("missing tool %s (got %v)", name, got)
 		}
 	}
-	if len(got) != 6 {
-		t.Fatalf("got %d tools, want 6", len(got))
+	if len(got) != 8 {
+		t.Fatalf("got %d tools, want 8", len(got))
 	}
 }
 

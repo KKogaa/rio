@@ -28,6 +28,7 @@ type Options struct {
 	// Store holds environments and saved edits; nil means there are none.
 	Store        *store.Store
 	MinSecretLen int
+	WorkflowsDir string
 }
 
 type service struct {

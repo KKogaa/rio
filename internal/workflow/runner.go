@@ -28,6 +28,10 @@ type Runner struct {
 	HostCheck    HostCheck
 	MinSecretLen int
 	OnStep       func(StepResult)
+	// Secrets are hidden from the output besides those of the run itself.
+	Secrets []env.Var
+	// OnSecrets receives, after the run, every value it treated as a secret.
+	OnSecrets func([]env.Var)
 }
 
 type RunOptions struct {
@@ -48,10 +52,14 @@ type run struct {
 
 func (r Runner) Run(ctx context.Context, w Workflow, opts RunOptions) RunResult {
 	start := time.Now()
-	state := &run{Runner: r, workflow: w, vars: opts.Vars, secrets: varList(opts.Vars), extracted: map[string]string{}}
+	state := &run{Runner: r, workflow: w, vars: opts.Vars, secrets: append(varList(opts.Vars), r.Secrets...), extracted: map[string]string{}}
 	state.setupErr = state.collectSecrets(ctx)
 	for i, step := range w.Steps {
 		state.advance(ctx, i, step)
+	}
+
+	if r.OnSecrets != nil {
+		r.OnSecrets(state.secrets)
 	}
 
 	out := tally(w, state.results())

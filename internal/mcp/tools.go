@@ -97,6 +97,8 @@ func (s *service) register(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{Name: "send_operation", Description: "Send the HTTP request for an operation, like 'rio send', and return the response."}, s.sendOperation)
 	sdk.AddTool(server, &sdk.Tool{Name: "get_last_response", Description: "Return the result of the last successful send_operation in this session."}, s.getLastResponse)
 	sdk.AddTool(server, &sdk.Tool{Name: "save_case", Description: "Save a named test case for an operation into a rio-owned OpenAPI document; a contract rio does not own gets a companion .rio.yaml file."}, s.saveCase)
+	sdk.AddTool(server, &sdk.Tool{Name: "list_workflows", Description: "List the user's workflows: ordered API calls, possibly across projects."}, s.listWorkflows)
+	sdk.AddTool(server, &sdk.Tool{Name: "run_workflow", Description: "Run a workflow by name, sending its requests in order, like 'rio workflow run'."}, s.runWorkflow)
 }
 
 func (s *service) listOperations(ctx context.Context, _ *sdk.CallToolRequest, in ListOperationsInput) (*sdk.CallToolResult, ListOperationsOutput, error) {
