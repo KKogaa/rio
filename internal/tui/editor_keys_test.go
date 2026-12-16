@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,6 +76,30 @@ func TestEditorHelpFitsAt80Cols(t *testing.T) {
 	view := help.New().FullHelpView(editorFullHelp(false))
 	if width := lipgloss.Width(view); width > 80 {
 		t.Fatalf("help is %d wide:\n%s", width, view)
+	}
+}
+
+func TestUndoAfterExternalEdit(t *testing.T) {
+	ed := bodyEditor("abc")
+	typeKeys(ed, "x")
+	path := filepath.Join(t.TempDir(), "body.json")
+	if err := os.WriteFile(path, []byte("external\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Model{editor: ed}.handleExternalEditDone(externalEditDoneMsg{Path: path})
+	typeKeys(ed, "u")
+	if got := ed.bodyInput.Value(); got != "bc" {
+		t.Fatalf("after undo = %q", got)
+	}
+}
+
+func TestCloserArrivingWithOtherRunesDedents(t *testing.T) {
+	ed := bodyEditor("{\n  ")
+	typeKeys(ed, "ji")
+	ed.bodyInput.SetCursor(2)
+	feed(ed, "},")
+	if got := ed.bodyInput.Value(); got != "{\n}," {
+		t.Fatalf("body = %q", got)
 	}
 }
 

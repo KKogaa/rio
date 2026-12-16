@@ -107,6 +107,18 @@ func (e *Editor) commitChange() {
 	e.change = nil
 }
 
+func (e *Editor) replaceBody(text string) {
+	ref := fieldRef{kind: fieldBody}
+	before := snapshotOf(e.buffer(ref))
+	e.bodyInput.SetValue(text)
+	if e.value(ref) == before.text {
+		return
+	}
+	h := e.history(ref)
+	h.undo = append(h.undo, before)
+	h.redo = nil
+}
+
 func (e *Editor) undo() {
 	h := e.history(e.focusedRef())
 	e.stepHistory(&h.undo, &h.redo, "already at the oldest change")

@@ -67,9 +67,12 @@ func (b *vimBuffer) offset() int {
 
 func (b *vimBuffer) moveToOffset(off int) {
 	row := 0
-	for row < len(b.lines)-1 && off > len(b.lines[row]) {
-		off -= len(b.lines[row]) + 1
-		row++
+	for i := range b.lines[:len(b.lines)-1] {
+		if off <= len(b.lines[i]) {
+			break
+		}
+		off -= len(b.lines[i]) + 1
+		row = i + 1
 	}
 	b.moveTo(row, off)
 }
@@ -196,20 +199,23 @@ func (b *vimBuffer) insert(text string) {
 
 func (b *vimBuffer) runEnd() int {
 	line := b.line()
-	end := b.col
-	for end < len(line) && classOf(line[end], false) == classOf(line[b.col], false) {
-		end++
+	class := classOf(line[b.col], false)
+	end := slices.IndexFunc(line[b.col:], func(r rune) bool { return classOf(r, false) != class })
+	if end < 0 {
+		return len(line)
 	}
-	return end
+	return b.col + end
 }
 
 func (b *vimBuffer) runStart() int {
 	line := b.line()
-	start := b.col
-	for start > 0 && classOf(line[start-1], false) == classOf(line[b.col], false) {
-		start--
+	class := classOf(line[b.col], false)
+	for i := b.col; i > 0; i-- {
+		if classOf(line[i-1], false) != class {
+			return i
+		}
 	}
-	return start
+	return 0
 }
 
 func quotePositions(line []rune) []int {

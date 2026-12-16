@@ -91,7 +91,7 @@ func (e *Editor) Update(msg tea.Msg) (editorAction, tea.Cmd) {
 		e.leaveCommandLine()
 		return actApply, nil
 	}
-	if e.vim != vimInsert && key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
+	if key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
 		return e.typedKeys(key.Runes)
 	}
 	switch e.vim {
