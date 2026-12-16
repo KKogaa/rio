@@ -353,6 +353,32 @@ func (t *handoffTracker) Cleanup() {
 	}
 }
 
+// windowTracker remembers the agent windows rio resized, to release them on exit.
+type windowTracker struct {
+	mu      sync.Mutex
+	windows map[string]bool
+}
+
+func (t *windowTracker) Add(window string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.windows == nil {
+		t.windows = map[string]bool{}
+	}
+	t.windows[window] = true
+}
+
+func (t *windowTracker) Release(deps HandoffDeps) {
+	t.mu.Lock()
+	windows := t.windows
+	t.windows = nil
+	t.mu.Unlock()
+	for window := range windows {
+		// A closed window has no size left to release.
+		_ = releaseWindow(context.Background(), deps, window)
+	}
+}
+
 func writeHandoffContextFile(runtimeDir, content string) (string, error) {
 	f, err := createContextFile(runtimeDir)
 	if err != nil {

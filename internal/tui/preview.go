@@ -21,6 +21,8 @@ type agentPreview struct {
 	input   bool
 	fast    bool
 	gen     uint64
+	cursor  paneCursor
+	scroll  previewScroll
 }
 
 type previewTickMsg struct{ gen uint64 }
@@ -29,6 +31,7 @@ type previewCapturedMsg struct {
 	gen     uint64
 	window  string
 	content string
+	cursor  paneCursor
 	err     error
 }
 
@@ -71,8 +74,12 @@ func (m Model) shownSession() (AgentSession, bool) {
 	return AgentSession{}, false
 }
 
-// syncPreview points polling at whatever is on screen after any update.
+// syncPreview sizes and polls whatever is on screen after any update.
 func (m Model) syncPreview(cmd tea.Cmd) (Model, tea.Cmd) {
+	m, resize := m.fitWindow()
+	if resize != nil {
+		cmd = tea.Batch(cmd, resize)
+	}
 	target := ""
 	if s, ok := m.shownSession(); ok && !s.Exited && !m.quitting {
 		target = s.WindowID
@@ -83,6 +90,8 @@ func (m Model) syncPreview(cmd tea.Cmd) (Model, tea.Cmd) {
 	}
 	if target != p.watched {
 		m.preview.content = ""
+		m.preview.cursor = paneCursor{}
+		m.preview.scroll = previewScroll{}
 	}
 	m.preview.watched = target
 	m.preview.fast = m.preview.input
@@ -94,12 +103,17 @@ func (m Model) syncPreview(cmd tea.Cmd) (Model, tea.Cmd) {
 }
 
 func (m Model) captureCmd() tea.Cmd {
-	run := m.handoffDeps.RunTmux
-	gen, window := m.preview.gen, m.preview.watched
-	history := "-" + strconv.Itoa(m.layout.Height)
+	deps := m.handoffDeps
+	gen, window, input := m.preview.gen, m.preview.watched, m.preview.input
+	history := m.layout.Height
 	return func() tea.Msg {
-		out, err := run(context.Background(), []string{"capture-pane", "-p", "-e", "-S", history, "-t", window})
-		return previewCapturedMsg{gen: gen, window: window, content: out, err: err}
+		ctx := context.Background()
+		out, err := deps.RunTmux(ctx, []string{"capture-pane", "-p", "-e", "-S", "-" + strconv.Itoa(history), "-t", window})
+		msg := previewCapturedMsg{gen: gen, window: window, content: out, err: err}
+		if input && err == nil {
+			msg.cursor = readCursor(ctx, deps, window, history)
+		}
+		return msg
 	}
 }
 
@@ -118,6 +132,7 @@ func (m Model) handlePreviewCaptured(msg previewCapturedMsg) (tea.Model, tea.Cmd
 		return m.endSession(msg.window), nil
 	}
 	m.preview.content = msg.content
+	m.preview.cursor = msg.cursor
 	interval := m.cfg.AgentPreviewInterval
 	if m.preview.input {
 		interval = m.cfg.AgentPreviewInputInterval
@@ -150,6 +165,7 @@ func (m Model) enterInput() Model {
 		return m
 	}
 	m.preview.input = true
+	m.preview.scroll = previewScroll{}
 	m.setStatus(fmt.Sprintf("-- INPUT -- keys go to %s · %s leaves", s.Name, m.cfg.AgentInputExitKey), false)
 	return m
 }
@@ -195,9 +211,16 @@ func outputHeight(lines []string) int {
 	return 0
 }
 
-func previewLines(content string, width, height int) []string {
+// previewLines is the window of height lines ending offset lines above the last output.
+func previewLines(content string, width, height, offset int, cursor paneCursor) []string {
 	lines := strings.Split(strings.ReplaceAll(content, "\t", "    "), "\n")
 	end := outputHeight(lines)
+	if cursor.visible {
+		lines = append(lines, make([]string, max(cursor.line+1-len(lines), 0))...)
+		lines[cursor.line] = drawCursor(lines[cursor.line], cursor.col)
+		end = max(end, cursor.line+1)
+	}
+	end = max(end-offset, min(end, height))
 	lines = lines[max(end-height, 0):end]
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "") + ansi.ResetStyle
@@ -207,7 +230,7 @@ func previewLines(content string, width, height int) []string {
 
 // previewView renders the session inside a box of the given outer size.
 func (m Model) previewView(s AgentSession, width, height int, focused bool) string {
-	inner, rows := max(width-4, 1), max(height-3, 1)
+	inner, rows := previewContent(width, height)
 	title := "Agent " + s.Name
 	titleStyle, border := m.styles.PaneTitle, m.styles.Pane
 	if focused {
@@ -222,8 +245,15 @@ func (m Model) previewView(s AgentSession, width, height int, focused bool) stri
 		body = []string{m.styles.Muted.Render(ansi.Truncate("Session ended: the agent window is closed.", inner, "…"))}
 	case m.preview.watched != s.WindowID || m.preview.content == "":
 		body = []string{m.styles.Muted.Render("Waiting for output...")}
+	case m.preview.scroll.history != "":
+		badge = fmt.Sprintf("[scrolled ↑%d · G live]", m.preview.scroll.offset)
+		body = previewLines(m.preview.scroll.history, inner, rows, m.preview.scroll.offset, paneCursor{})
 	default:
-		body = previewLines(m.preview.content, inner, rows)
+		cursor := paneCursor{}
+		if m.preview.input {
+			cursor = m.preview.cursor
+		}
+		body = previewLines(m.preview.content, inner, rows, 0, cursor)
 	}
 	if m.preview.input && !s.Exited {
 		badge = "[INPUT]"

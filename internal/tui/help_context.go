@@ -40,6 +40,9 @@ func (m Model) workbenchHelp() bindingSet {
 		input, send := k.Input, k.Send
 		if m.focus == PaneResponse {
 			input, send = helpBinding("i/enter", "agent input"), helpBinding("r", "send")
+			scroll := helpBinding("pgup/G", "scroll/live")
+			closeHelp := helpBinding("esc", "close preview")
+			return bindingSet{short: []key.Binding{input, scroll, closeHelp, k.NextPane, send, k.Agents, k.Help}, full: full}
 		}
 		closeHelp := helpBinding("esc", "close preview")
 		return bindingSet{short: []key.Binding{input, closeHelp, k.NextPane, send, k.Agents, k.Help}, full: full}

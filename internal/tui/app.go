@@ -100,6 +100,8 @@ type Model struct {
 	agentList        *agentList
 	preview          agentPreview
 	sender           keySender
+	resizer          windowResizer
+	resizedWindows   *windowTracker
 	finder           *finder
 	envs             envState
 	envView          *envView
@@ -142,6 +144,7 @@ func NewModelWith(opts ...Option) Model {
 		sessionServers:   map[string]string{},
 		handoffDeps:      defaultHandoffDeps(),
 		handoffFiles:     &handoffTracker{},
+		resizedWindows:   &windowTracker{},
 		overrides:        map[string]store.Override{},
 		externalEditor:   defaultExternalEditorDeps(),
 		workflows:        newWorkflowState(),
@@ -224,7 +227,7 @@ func (m Model) EditorOpen() bool {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
+	next, cmd := m.refitOnUserAction(msg).update(msg)
 	return next.(Model).syncPreview(cmd)
 }
 
@@ -310,6 +313,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case keysSentMsg:
 		return m.handleKeysSent(msg)
 
+	case windowResizedMsg:
+		return m.handleWindowResized(msg)
+
+	case historyCapturedMsg:
+		return m.handleHistoryCaptured(msg)
+
 	case tea.FocusMsg:
 		return m.handleFocus()
 
@@ -394,6 +403,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.clearStatus()
 	}
 	_, previewing := m.pinnedSession()
+	if previewing && m.focus == PaneResponse {
+		if next, cmd, ok := m.handlePreviewScrollKey(msg); ok {
+			return next, cmd
+		}
+	}
 	switch {
 	case previewing && key.Matches(msg, m.keys.Input),
 		previewing && m.focus == PaneResponse && msg.String() == "enter":
@@ -801,11 +815,11 @@ func (m Model) View() string {
 // workbenchPreview gives the preview the room of both the request and response panes.
 func (m Model) workbenchPreview(s AgentSession, specsView string) string {
 	focused := m.focus == PaneResponse
+	width, height := m.workbenchPreviewBox()
 	if m.layout.Mode == LayoutSideBySide {
-		view := m.previewView(s, m.layout.Request.Width+m.layout.Response.Width, m.layout.Response.Height, focused)
-		return lipgloss.JoinHorizontal(lipgloss.Top, specsView, view)
+		return lipgloss.JoinHorizontal(lipgloss.Top, specsView, m.previewView(s, width, height, focused))
 	}
-	view := m.previewView(s, m.layout.Response.Width, m.layout.Request.Height+m.layout.Response.Height, focused)
+	view := m.previewView(s, width, height, focused)
 	return lipgloss.JoinVertical(lipgloss.Left, specsView, view)
 }
 
@@ -1076,6 +1090,7 @@ func (m Model) StatusMessage() string {
 
 func (m Model) Cleanup() {
 	m.handoffFiles.Cleanup()
+	m.resizedWindows.Release(m.handoffDeps)
 }
 
 func (m *Model) quit() tea.Cmd {
