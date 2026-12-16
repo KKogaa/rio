@@ -441,7 +441,7 @@ func defaultRunTmux(ctx context.Context, tmuxArgs []string) (string, error) {
 		}
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimRight(string(out), "\n"), nil
 }
 
 func WithHandoffDeps(deps HandoffDeps) Option {

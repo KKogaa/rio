@@ -32,6 +32,18 @@ func (m Model) workbenchHelp() bindingSet {
 		{k.Agent, k.Agents, k.EditBody, k.Workflows, k.AddToWorkflow},
 		{k.NewOp, k.Env, k.Contracts, k.Reload, k.Help, k.Quit},
 	}
+	if _, previewing := m.pinnedSession(); previewing {
+		if m.preview.input {
+			return bindingSet{short: []key.Binding{helpBinding(m.cfg.AgentInputExitKey, "leave input"), helpBinding("keys", "go to agent")}}
+		}
+		full[2] = append(full[2], k.Input)
+		input, send := k.Input, k.Send
+		if m.focus == PaneResponse {
+			input, send = helpBinding("i/enter", "agent input"), helpBinding("r", "send")
+		}
+		closeHelp := helpBinding("esc", "close preview")
+		return bindingSet{short: []key.Binding{input, closeHelp, k.NextPane, send, k.Agents, k.Help}, full: full}
+	}
 	if m.focus == PaneSpecs {
 		return bindingSet{short: []key.Binding{k.Find, k.Send, k.Move, k.CaseNav, k.Edit, k.Agent, k.AddToWorkflow, k.Help}, full: full}
 	}

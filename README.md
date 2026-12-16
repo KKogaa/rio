@@ -121,6 +121,29 @@ rio workflow run ./flows/smoke.yaml --json                 # or from a file
 
 In the TUI, `w` adds the selected operation and case as a step, to a new or existing workflow, and `W` opens the workflows. On a workflow's steps, `e` edits the step as YAML (`ctrl+s` saves it only if valid), `K`/`J` reorder and `d` deletes. Saving from the TUI rewrites the file, so YAML comments are lost; press `o` to edit the whole file in `$EDITOR` instead.
 
+## Watch and drive agent sessions from the TUI
+
+`a` starts your agent in a detached tmux window, and rio shows that window live in place of the request and response panes. `A` lists the sessions with a preview of the selected one.
+
+| Key | Where | Effect |
+| --- | --- | --- |
+| `i` | preview or agents list | enter input mode |
+| `enter` | focused preview (`3`) | enter input mode |
+| `esc` | preview | close it |
+| `enter` | agents list | jump to the tmux window |
+
+In input mode every key goes to the agent, including `ctrl+c`, until you press `esc`. To send `esc` to the agent, choose another exit key, and `esc` is then forwarded like any other key:
+
+```json
+{
+  "agent_input_exit_key": "ctrl+q",
+  "agent_preview_interval": 500000000,
+  "agent_preview_input_interval": 100000000
+}
+```
+
+The intervals are how often the preview is refreshed, in nanoseconds. The preview cuts lines wider than the pane, and shows "Session ended" once the window closes.
+
 ## Use rio from an AI agent (MCP)
 
 `rio mcp [document]` runs a stdio [MCP](https://modelcontextprotocol.io) server named `rio`, so an agent can list, preview, send and save operations without shelling out. It serves the documents under `--dir` (default: `specs_dir` from the config), or only `[document]` and its `.rio.yaml` companion when one is given.
