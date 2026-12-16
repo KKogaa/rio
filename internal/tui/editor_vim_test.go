@@ -34,6 +34,7 @@ func keyMsg(name string) tea.KeyMsg {
 		"up": tea.KeyUp, "down": tea.KeyDown, "backspace": tea.KeyBackspace,
 		"ctrl+n": tea.KeyCtrlN, "ctrl+p": tea.KeyCtrlP, "ctrl+s": tea.KeyCtrlS,
 		"ctrl+d": tea.KeyCtrlD, "ctrl+u": tea.KeyCtrlU,
+		"ctrl+j": tea.KeyCtrlJ, "ctrl+k": tea.KeyCtrlK, "ctrl+r": tea.KeyCtrlR,
 	}
 	if kind, ok := special[name]; ok {
 		return tea.KeyMsg{Type: kind}
@@ -52,7 +53,7 @@ func feed(e *Editor, keys ...string) editorAction {
 func TestEditorOpensInNormalAndIgnoresText(t *testing.T) {
 	for name, ed := range map[string]*Editor{"case": vimEditor(), "new op": NewOperationEditor()} {
 		before := ed.values()
-		feed(ed, "x", "y", "z")
+		feed(ed, "z", "q", "Q")
 		if ed.vim != vimNormal || !slices.Equal(before, ed.values()) {
 			t.Errorf("%s: mode %d, values %q -> %q", name, ed.vim, before, ed.values())
 		}
@@ -137,16 +138,16 @@ func TestEditorKeysMapToActions(t *testing.T) {
 		{name: "ZQ", keys: []string{"Z", "Q"}, dirty: true, want: actDiscard},
 		{name: "ctrl+s in insert", keys: []string{"i", "ctrl+s"}, want: actApply},
 		{name: "ctrl+s in command", keys: []string{":", "ctrl+s"}, want: actApply},
-		{name: "E", keys: []string{"E"}, want: actExternal},
+		{name: "E is a motion", keys: []string{"E"}, want: actNone},
 		{name: ":e", keys: []string{":", "e", "enter"}, want: actExternal},
 		{name: ":wspec", keys: []string{":", "w", "s", "p", "e", "c", "enter"}, want: actSaveSpec},
 		{name: ":q clean", keys: []string{":", "q", "enter"}, want: actQuit},
-		{name: "esc clean", keys: []string{"esc"}, want: actQuit},
+		{name: "esc clean", keys: []string{"esc"}, want: actNone},
 		{name: ":q dirty", keys: []string{":", "q", "enter"}, dirty: true, want: actNone, err: "unsaved changes"},
-		{name: "esc dirty", keys: []string{"esc"}, dirty: true, want: actNone, err: "unsaved changes"},
+		{name: "esc dirty", keys: []string{"esc"}, dirty: true, want: actNone},
 		{name: ":q! dirty", keys: []string{":", "q", "!", "enter"}, dirty: true, want: actDiscard},
 		{name: "unknown", keys: []string{":", "z", "enter"}, want: actNone, err: `unknown command ":z"`},
-		{name: "backspace on empty cancels", keys: []string{":", "backspace", "E"}, want: actExternal},
+		{name: "backspace on empty cancels", keys: []string{":", "backspace", "Z", "Z"}, want: actApplyQuit},
 		{name: "esc cancels command", keys: []string{":", "w", "esc"}, want: actNone},
 	}
 	for _, tc := range tests {
@@ -168,7 +169,7 @@ func TestCaseOnlyCommandsAreRejectedForNewOperation(t *testing.T) {
 		{":", "w", "s", "p", "e", "c", "enter"},
 		{":", "r", "e", "s", "e", "t", "enter"},
 		{":", "e", "enter"},
-		{"E"},
+		{":", "f", "m", "t", "enter"},
 	} {
 		ed := NewOperationEditor()
 		if got := feed(ed, keys...); got != actNone || ed.validationErr != "not available in New Operation" {
@@ -229,7 +230,7 @@ func TestCtrlDScrollsBody(t *testing.T) {
 	feed(ed, "ctrl+d")
 	down := ed.bodyInput.Line()
 	feed(ed, "ctrl+u")
-	if down <= start || ed.bodyInput.Line() >= down || ed.bodyInput.Focused() {
+	if down <= start || ed.bodyInput.Line() >= down {
 		t.Fatalf("lines %d -> %d -> %d, focused %v", start, down, ed.bodyInput.Line(), ed.bodyInput.Focused())
 	}
 }

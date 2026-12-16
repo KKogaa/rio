@@ -92,7 +92,7 @@ func (m Model) handleExternalEditDone(msg externalEditDoneMsg) (tea.Model, tea.C
 		m.editor.SetError(fmt.Sprintf("external editor: %v", err))
 		return m, nil
 	}
-	m.editor.bodyInput.SetValue(strings.TrimRight(string(data), "\n"))
+	m.editor.replaceBody(strings.TrimRight(string(data), "\n"))
 	m.editor.validationErr = ""
 	m.editor.resetRequested = false
 	return m, nil

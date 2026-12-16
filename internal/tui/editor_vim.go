@@ -41,6 +41,7 @@ const (
 	cmdWriteSpec
 	cmdReset
 	cmdExternal
+	cmdFormat
 )
 
 var editorCommands = map[string]editorCommand{
@@ -52,6 +53,7 @@ var editorCommands = map[string]editorCommand{
 	"wspec": cmdWriteSpec,
 	"reset": cmdReset,
 	"e":     cmdExternal,
+	"fmt":   cmdFormat,
 }
 
 func parseEditorCommand(raw string) (editorCommand, error) {
@@ -85,9 +87,12 @@ func (e *Editor) Update(msg tea.Msg) (editorAction, tea.Cmd) {
 	e.notice = ""
 	e.validationErr = ""
 	if key.String() == "ctrl+s" {
-		e.pending = 0
+		e.pending = ""
 		e.leaveCommandLine()
 		return actApply, nil
+	}
+	if key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
+		return e.typedKeys(key.Runes)
 	}
 	switch e.vim {
 	case vimInsert:
@@ -99,71 +104,228 @@ func (e *Editor) Update(msg tea.Msg) (editorAction, tea.Cmd) {
 	}
 }
 
-func (e *Editor) normalKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
-	if pending := e.pending; pending != 0 {
-		e.pending = 0
-		return e.chord(string(pending) + key.String()), nil
+// Bubble Tea can deliver several typed runes in one KeyMsg.
+func (e *Editor) typedKeys(runes []rune) (editorAction, tea.Cmd) {
+	var cmds []tea.Cmd
+	for _, r := range runes {
+		action, cmd := e.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		cmds = append(cmds, cmd)
+		if action != actNone {
+			return action, tea.Batch(cmds...)
+		}
 	}
-	switch key.String() {
+	return actNone, tea.Batch(cmds...)
+}
+
+var vimPrefixes = map[string]bool{"g": true, "Z": true, "d": true, "c": true, "ci": true, "y": true, "=": true, "f": true, "t": true}
+
+var normalActions = map[string]func(*Editor){
+	"tab":       func(e *Editor) { e.moveFocus(1) },
+	"ctrl+n":    func(e *Editor) { e.moveFocus(1) },
+	"shift+tab": func(e *Editor) { e.moveFocus(-1) },
+	"ctrl+p":    func(e *Editor) { e.moveFocus(-1) },
+	"ctrl+j":    func(e *Editor) { e.setFocus(e.focusIndex + 1) },
+	"ctrl+k":    func(e *Editor) { e.setFocus(e.focusIndex - 1) },
+	"gg":        func(e *Editor) { e.setFocus(0) },
+	"G":         func(e *Editor) { e.setFocus(len(e.fields()) - 1) },
+	"ctrl+d":    func(e *Editor) { e.scrollTextarea(1) },
+	"ctrl+u":    func(e *Editor) { e.scrollTextarea(-1) },
+	"u":         (*Editor).undo,
+	"ctrl+r":    (*Editor).redo,
+	"yy":        (*Editor).yankLine,
+	"==":        (*Editor).formatFocusedBody,
+	"esc":       (*Editor).hintQuit,
+}
+
+func (e *Editor) normalKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
+	name := key.String()
+	pending := e.pending
+	e.pending = ""
+	if pending != "" && name == "esc" {
+		return actNone, nil
+	}
+	name = pending + name
+	column := e.wantColumn
+	e.wantColumn = -1
+	if pending == "f" || pending == "t" {
+		e.find(key.Runes, pending == "t")
+		return actNone, nil
+	}
+	if vimPrefixes[name] {
+		e.pending = name
+		return actNone, nil
+	}
+	switch name {
 	case "j", "down":
-		e.setFocus(e.focusIndex + 1)
+		e.moveLine(1, column)
 	case "k", "up":
-		e.setFocus(e.focusIndex - 1)
-	case "tab", "ctrl+n":
-		e.moveFocus(1)
-	case "shift+tab", "ctrl+p":
-		e.moveFocus(-1)
-	case "g", "Z":
-		e.pending = key.Runes[0]
-	case "G":
-		e.setFocus(len(e.fields()) - 1)
-	case "i", "enter":
-		return actNone, e.enterInsert(false)
-	case "a":
-		return actNone, e.enterInsert(true)
-	case "esc":
-		return e.runCommand(cmdQuit), nil
-	case "E":
-		return e.runCommand(cmdExternal), nil
-	case "ctrl+d":
-		e.scrollTextarea(tea.KeyDown)
-	case "ctrl+u":
-		e.scrollTextarea(tea.KeyUp)
+		e.moveLine(-1, column)
+	case "ZZ":
+		return e.runCommand(cmdWriteQuit), nil
+	case "ZQ":
+		return e.runCommand(cmdForceQuit), nil
 	case ":":
 		e.vim = vimCommand
+		e.applyFocus()
 		e.cmdInput.SetValue("")
 		return actNone, e.cmdInput.Focus()
+	default:
+		return actNone, e.normalEdit(name)
 	}
 	return actNone, nil
 }
 
-func (e *Editor) chord(keys string) editorAction {
-	switch keys {
-	case "gg":
-		e.setFocus(0)
-	case "ZZ":
-		return e.runCommand(cmdWriteQuit)
-	case "ZQ":
-		return e.runCommand(cmdForceQuit)
+func (e *Editor) normalEdit(name string) tea.Cmd {
+	if action, ok := normalActions[name]; ok {
+		action(e)
+		return nil
 	}
-	return actNone
+	if motion, ok := vimMotions[name]; ok {
+		e.moveCursor(motion)
+		return nil
+	}
+	if edit, ok := vimEdits[name]; ok {
+		return e.applyEdit(edit)
+	}
+	return nil
 }
 
-func (e *Editor) enterInsert(atEnd bool) tea.Cmd {
-	e.vim = vimInsert
-	e.applyFocus()
-	if ref := e.focusedRef(); atEnd && !isTextarea(ref) {
-		e.singleInput(ref).CursorEnd()
+func (e *Editor) moveCursor(motion func(*vimBuffer)) {
+	ref := e.focusedRef()
+	b := e.buffer(ref)
+	motion(&b)
+	b.clampNormal()
+	e.place(ref, b)
+}
+
+func (e *Editor) moveLine(delta, column int) {
+	ref := e.focusedRef()
+	b := e.buffer(ref)
+	row := b.row + delta
+	if isTextarea(ref) && row >= 0 && row < len(b.lines) {
+		if column < 0 {
+			column = b.col
+		}
+		e.wantColumn = column
+		b.moveTo(row, column)
+		b.clampNormal()
+		e.place(ref, b)
+		return
 	}
-	return textinput.Blink
+	next := e.focusIndex + delta
+	if next < 0 || next >= len(e.fields()) {
+		return
+	}
+	e.setFocus(next)
+	e.enterFrom(delta)
+}
+
+func (e *Editor) enterFrom(delta int) {
+	ref := e.focusedRef()
+	if !isTextarea(ref) {
+		return
+	}
+	b := e.buffer(ref)
+	row := 0
+	if delta < 0 {
+		row = len(b.lines) - 1
+	}
+	b.moveTo(row, 0)
+	e.place(ref, b)
+}
+
+func (e *Editor) scrollTextarea(direction int) {
+	ref := e.focusedRef()
+	if !isTextarea(ref) {
+		return
+	}
+	half := max(e.textArea(ref).Height()/2, 1)
+	e.moveCursor(func(b *vimBuffer) { b.moveTo(b.row+direction*half, b.col) })
+}
+
+func (e *Editor) find(target []rune, till bool) {
+	if len(target) != 1 {
+		return
+	}
+	e.moveCursor(func(b *vimBuffer) { b.findChar(target[0], till) })
+}
+
+func (e *Editor) yankLine() {
+	b := e.buffer(e.focusedRef())
+	e.register = vimRegister{text: string(b.line()), linewise: true}
+}
+
+func (e *Editor) formatFocusedBody() {
+	if e.focusedRef().kind == fieldBody {
+		e.formatBody()
+	}
+}
+
+func (e *Editor) hintQuit() {
+	if !e.quitHinted {
+		e.quitHinted = true
+		e.notice = "esc stays in NORMAL — :q to close"
+	}
+}
+
+func (e *Editor) applyEdit(edit vimEdit) tea.Cmd {
+	ref := e.focusedRef()
+	if edit.needsMultiline && !isTextarea(ref) {
+		return nil
+	}
+	b := e.buffer(ref)
+	before := snapshotOf(b)
+	ctx := vimEditContext{register: &e.register, json: ref.kind == fieldBody && e.jsonBody(), fieldIsMultiline: isTextarea(ref)}
+	if !edit.run(&b, ctx) {
+		return nil
+	}
+	e.change = &before
+	if edit.entersInsert {
+		e.vim = vimInsert
+		e.place(ref, b)
+		e.applyFocus()
+		return textinput.Blink
+	}
+	b.clampNormal()
+	e.place(ref, b)
+	e.commitChange()
+	return nil
+}
+
+func (e *Editor) leaveInsert() {
+	e.commitChange()
+	e.vim = vimNormal
+	ref := e.focusedRef()
+	b := e.buffer(ref)
+	b.moveTo(b.row, b.col-1)
+	b.clampNormal()
+	e.place(ref, b)
+	e.applyFocus()
+}
+
+func (e *Editor) jsonKey(key tea.KeyMsg) bool {
+	ref := e.focusedRef()
+	if ref.kind != fieldBody || key.Paste || !e.jsonBody() {
+		return false
+	}
+	b := e.buffer(ref)
+	switch {
+	case key.Type == tea.KeyEnter:
+		b.newline(true)
+	case key.Type == tea.KeyRunes && len(key.Runes) == 1 && isCloser(key.Runes[0]):
+		b.typeCloser(key.Runes[0])
+	default:
+		return false
+	}
+	e.place(ref, b)
+	return true
 }
 
 func (e *Editor) insertKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
 	single := !isTextarea(e.focusedRef())
 	switch key.String() {
 	case "esc":
-		e.vim = vimNormal
-		e.applyFocus()
+		e.leaveInsert()
 		return actNone, nil
 	case "tab":
 		e.moveFocus(1)
@@ -189,6 +351,9 @@ func (e *Editor) insertKey(key tea.KeyMsg) (editorAction, tea.Cmd) {
 			e.setFocus(e.focusIndex + 1)
 			return actNone, nil
 		}
+	}
+	if e.jsonKey(key) {
+		return actNone, nil
 	}
 	return actNone, e.updateInput(key)
 }
@@ -236,10 +401,11 @@ func (e *Editor) leaveCommandLine() {
 	}
 	e.vim = vimNormal
 	e.cmdInput.Blur()
+	e.applyFocus()
 }
 
 func (e *Editor) runCommand(command editorCommand) editorAction {
-	caseOnly := command == cmdWriteSpec || command == cmdReset || command == cmdExternal
+	caseOnly := command == cmdWriteSpec || command == cmdReset || command == cmdExternal || command == cmdFormat
 	if caseOnly && e.mode == EditorModeNewOp {
 		e.SetError("not available in New Operation")
 		return actNone
@@ -259,6 +425,9 @@ func (e *Editor) runCommand(command editorCommand) editorAction {
 		return actDiscard
 	case cmdWriteSpec:
 		return actSaveSpec
+	case cmdFormat:
+		e.formatBody()
+		return actNone
 	case cmdReset:
 		e.resetFromSpec()
 		e.notice = "reset to spec — :w to apply"
@@ -277,21 +446,6 @@ func (e *Editor) markApplied() {
 	e.stored = !e.resetRequested
 	e.resetRequested = false
 	e.notice = appliedNotice
-}
-
-// scrollTextarea moves the focused textarea half a page. A blurred textarea
-// ignores Update, and only Update repositions its viewport.
-func (e *Editor) scrollTextarea(direction tea.KeyType) {
-	ref := e.focusedRef()
-	if !isTextarea(ref) {
-		return
-	}
-	area := e.textArea(ref)
-	area.Focus()
-	for range max(area.Height()/2, 1) {
-		*area, _ = area.Update(tea.KeyMsg{Type: direction})
-	}
-	area.Blur()
 }
 
 func (e *Editor) requestChanged() bool {

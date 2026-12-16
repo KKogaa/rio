@@ -153,7 +153,7 @@ func (m Model) editorHelp() bindingSet {
 			full:  editorFullHelp(newOp),
 		}
 	}
-	short := []key.Binding{helpBinding("j/k", "field"), helpBinding("i", "insert")}
+	short := []key.Binding{helpBinding("j/k", "line/field"), helpBinding("i", "insert")}
 	if newOp {
 		short = append(short, helpBinding(":w", "create"))
 	} else {
@@ -165,11 +165,18 @@ func (m Model) editorHelp() bindingSet {
 
 func editorFullHelp(newOp bool) [][]key.Binding {
 	motions := []key.Binding{
-		helpBinding("j/k", "field"),
+		helpBinding("hjkl w/b/e", "move"),
+		helpBinding("0/^/$ f/t", "in line"),
+		helpBinding("ctrl+j/k tab", "field"),
 		helpBinding("gg/G", "first/last"),
-		helpBinding("tab", "next field"),
 		helpBinding("ctrl+d/u", "scroll"),
-		helpBinding("i/a", "insert"),
+	}
+	edits := []key.Binding{
+		helpBinding("i/a/I/A o/O", "insert"),
+		helpBinding("x dd D", "delete"),
+		helpBinding("cc C cw ciw ci\"", "change"),
+		helpBinding("yy/p", "copy/put"),
+		helpBinding("u/ctrl+r", "undo/redo"),
 	}
 	write := helpBinding(":w", "apply to rio")
 	if newOp {
@@ -178,16 +185,15 @@ func editorFullHelp(newOp bool) [][]key.Binding {
 	commands := []key.Binding{
 		write,
 		helpBinding(":wq/ZZ", "apply, close"),
-		helpBinding(":q", "quit"),
-		helpBinding(":q!/ZQ", "discard"),
-		helpBinding("esc", "normal/quit"),
+		helpBinding(":q/:q!", "quit/discard"),
 	}
-	if newOp {
-		return [][]key.Binding{motions, commands}
+	if !newOp {
+		edits = append(edits, helpBinding(":fmt/==", "format JSON"))
+		commands = append(commands,
+			helpBinding(":wspec", "save to spec"),
+			helpBinding(":reset", "from spec"),
+			helpBinding(":e", "$EDITOR body"),
+		)
 	}
-	return [][]key.Binding{motions, commands, {
-		helpBinding(":wspec", "save to spec"),
-		helpBinding(":reset", "from spec"),
-		helpBinding(":e/E", "$EDITOR body"),
-	}}
+	return [][]key.Binding{motions, edits, commands}
 }

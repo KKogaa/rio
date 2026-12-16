@@ -859,16 +859,22 @@ func (m Model) responseBadge() string {
 
 func (m Model) openNewOpEditor() (tea.Model, tea.Cmd) {
 	ed := NewOperationEditor()
+	m.editor = ed
 	if m.layout.Width > 0 && m.layout.Height > 0 {
 		ed.SetSize(m.layout.Width, m.editorHeight())
 	}
-	m.editor = ed
 	return m, textinput.Blink
 }
 
 // editorHeight leaves room for the header, mode line and help below the editor.
 func (m Model) editorHeight() int {
-	return max(m.layout.Height-m.layout.HeaderHeight-m.layout.HelpHeight-1, 8)
+	helpHeight := m.layout.HelpHeight
+	if m.help.ShowAll && m.editor != nil {
+		for _, column := range m.editorHelp().full {
+			helpHeight = max(helpHeight, len(column))
+		}
+	}
+	return max(m.layout.Height-m.layout.HeaderHeight-helpHeight-1, 8)
 }
 
 func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -876,7 +882,7 @@ func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelActiveRun()
 		return m, m.quit()
 	}
-	if msg.String() == "?" && m.editor.vim == vimNormal {
+	if msg.String() == "?" && m.editor.vim == vimNormal && m.editor.pending == "" {
 		m.help.ShowAll = !m.help.ShowAll
 		m.applyLayout(m.layout.Width, m.layout.Height)
 		return m, nil

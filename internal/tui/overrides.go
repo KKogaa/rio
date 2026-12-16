@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -62,10 +61,10 @@ func (m Model) openRequestEditor(focusBody bool) (tea.Model, tea.Cmd) {
 	if focusBody {
 		ed.focusBody()
 	}
+	m.editor = ed
 	if m.layout.Width > 0 && m.layout.Height > 0 {
 		ed.SetSize(m.layout.Width, m.editorHeight())
 	}
-	m.editor = ed
 	return m, nil
 }
 
@@ -126,6 +125,7 @@ func (e *Editor) resetFromSpec() {
 	e.bodyResolved = fresh.bodyResolved
 	e.resetRequested = true
 	e.validationErr = ""
+	e.histories = nil
 	e.SetSize(e.width, e.height)
 	e.applyFocus()
 }
@@ -177,24 +177,17 @@ func (e *Editor) bodyLabel() string {
 	if strings.TrimSpace(raw) == "" {
 		return "Body · empty"
 	}
-	if err := validateJSONBody(raw); err != nil {
-		return "Body · " + err.Error()
+	if problem := jsonSyntaxProblem(raw); problem != nil {
+		return fmt.Sprintf("Body · JSON ✗ %d:%d %s", problem.line, problem.col, problem.msg)
 	}
-	return "Body · valid JSON"
+	return "Body · JSON ✓"
 }
 
 func validateJSONBody(raw string) error {
-	var parsed any
-	err := json.Unmarshal([]byte(raw), &parsed)
-	if err == nil {
-		return nil
+	if problem := jsonSyntaxProblem(raw); problem != nil {
+		return problem
 	}
-	var syntaxErr *json.SyntaxError
-	if errors.As(err, &syntaxErr) {
-		line, col := jsonErrorPosition(raw, syntaxErr.Offset)
-		return fmt.Errorf("invalid JSON at %d:%d: %s", line, col, syntaxErr.Error())
-	}
-	return fmt.Errorf("invalid JSON: %w", err)
+	return nil
 }
 
 func jsonErrorPosition(raw string, offset int64) (line, col int) {

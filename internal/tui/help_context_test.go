@@ -66,7 +66,8 @@ func TestEachViewHasFooter(t *testing.T) {
 		t.Errorf("insert footer wrong:\n%s", v)
 	}
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
-	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = typeText(m, ":q")
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = typeText(m, "c")
 	if !strings.Contains(m.View(), "esc back") {
 		t.Errorf("contracts footer missing")
