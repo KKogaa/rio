@@ -272,6 +272,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case storeFailedMsg:
 		m.setStatus("could not save edit: "+msg.err.Error(), true)
+		if m.editor != nil {
+			m.editor.notice = ""
+			m.editor.validationErr = "could not save edit: " + msg.err.Error()
+			m.editor.saved, m.editor.stored = nil, false
+		}
 		return m, nil
 
 	case CaseSavedMsg:

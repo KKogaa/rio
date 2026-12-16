@@ -233,3 +233,19 @@ func TestCtrlDScrollsBody(t *testing.T) {
 		t.Fatalf("lines %d -> %d -> %d, focused %v", start, down, ed.bodyInput.Line(), ed.bodyInput.Focused())
 	}
 }
+
+func TestRequestChangedIgnoresCaseName(t *testing.T) {
+	ed := vimEditor()
+	ed.markApplied()
+	ed.singleInput(fieldRef{kind: fieldCaseName}).SetValue("only-a-name")
+	if ed.requestChanged() {
+		t.Fatal("a case name alone must not count as a request edit")
+	}
+}
+
+func TestMultiInputStartsAtTop(t *testing.T) {
+	ta := newMultiInput("", strings.Repeat("line\n", 60), 15)
+	if ta.Line() != 0 {
+		t.Fatalf("cursor on line %d, want 0", ta.Line())
+	}
+}

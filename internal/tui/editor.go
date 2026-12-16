@@ -197,10 +197,13 @@ func (e *Editor) SetSize(width, height int) {
 func (e *Editor) View(styles Styles) string {
 	header := e.headerLines(styles)
 	boxes := e.renderBoxes(styles)
+	if len(header)+lipgloss.Height(boxes[e.focusIndex])+2 > e.height {
+		header = header[:1]
+	}
 	available := max(e.height-len(header), 3)
 	body := strings.Join(append(header, windowBoxes(boxes, e.focusIndex, available, styles)...), "\n")
 	// Padding keeps the mode line at the bottom of the screen.
-	return lipgloss.NewStyle().Height(e.height).Render(body)
+	return lipgloss.NewStyle().Height(e.height).MaxHeight(e.height).Render(body)
 }
 
 func (e *Editor) headerLines(styles Styles) []string {
@@ -700,6 +703,10 @@ func newMultiInput(placeholder, value string, height int) textarea.Model {
 	ta.Prompt = ""
 	ta.FocusedStyle.Placeholder = DefaultStyles().Placeholder
 	ta.BlurredStyle.Placeholder = DefaultStyles().Placeholder
+	// SetValue leaves the cursor below an unscrolled viewport; start at the top so scrolling lines up.
+	ta.Focus()
+	ta, _ = ta.Update(tea.KeyMsg{Type: tea.KeyCtrlHome})
+	ta.Blur()
 	return ta
 }
 

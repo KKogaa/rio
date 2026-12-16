@@ -294,6 +294,14 @@ func (e *Editor) scrollTextarea(direction tea.KeyType) {
 	area.Blur()
 }
 
+func (e *Editor) requestChanged() bool {
+	if e.saved == nil {
+		return true
+	}
+	last := e.indexOf(fieldCaseName)
+	return !slices.Equal(e.values()[:last], e.saved[:last])
+}
+
 func (e *Editor) ModeLine(styles Styles) string {
 	if e.vim == vimCommand {
 		return e.cmdInput.View()
@@ -310,5 +318,5 @@ func (e *Editor) ModeLine(styles Styles) string {
 	case e.notice != "":
 		line += " " + styles.Muted.Render(e.notice)
 	}
-	return ansi.Truncate(line, max(e.width, 20), "…")
+	return ansi.Truncate(strings.ReplaceAll(line, "\n", " "), max(e.width, 20), "…")
 }

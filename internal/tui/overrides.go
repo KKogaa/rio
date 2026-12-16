@@ -72,7 +72,7 @@ func (m Model) openRequestEditor(focusBody bool) (tea.Model, tea.Cmd) {
 // applyEditorOverride writes the case editor to the rio store, never to the spec.
 func (m Model) applyEditorOverride(closeAfter bool) (tea.Model, tea.Cmd) {
 	ed := m.editor
-	if !ed.dirty() && !ed.resetRequested {
+	if !ed.requestChanged() && !ed.resetRequested {
 		ed.notice = "no changes"
 		if closeAfter {
 			m.editor = nil

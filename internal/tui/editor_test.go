@@ -38,6 +38,7 @@ func clearSingleInput(m tui.Model) tui.Model {
 }
 
 func clearTextArea(m tui.Model, chars int) tui.Model {
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlEnd})
 	for range chars {
 		m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
 	}
