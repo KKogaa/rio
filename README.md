@@ -160,7 +160,11 @@ In input mode every key goes to the agent, including `ctrl+c`, until you press `
 }
 ```
 
-The intervals are how often the preview is refreshed, in nanoseconds. The preview cuts lines wider than the pane, and shows "Session ended" once the window closes.
+The intervals are how often the preview is refreshed, in nanoseconds. The preview shows "Session ended" once the window closes.
+
+rio resizes the agent window to fit the preview, setting `window-size manual` on that window only. Jumping to the window or quitting rio removes the setting, so the window follows your terminal again. In input mode the preview shows the agent's cursor.
+
+Outside input mode, with the preview focused (`3`) or in the agents list, `pgup`/`pgdn` page through the window's history (`ctrl+u`/`ctrl+d` too); the focused preview also scrolls by line with `j`/`k`. The view stays put while the agent writes, and `G` or `end` returns to live output. Agents that draw full screen on the terminal's alternate screen leave no history to scroll.
 
 ## Use rio from an AI agent (MCP)
 

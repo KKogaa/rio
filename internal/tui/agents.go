@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	agentsFooter        = "↑↓ move · enter jump · i input · x forget · esc close"
+	agentsFooter        = "↑↓ move · enter jump · i input · pgup/G scroll · x forget · esc close"
 	agentsNoTargetWidth = 60
 	agentsNoAgeWidth    = 80
 )
@@ -115,6 +115,9 @@ func (m Model) handleAgentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case key.Matches(msg, m.keys.Input):
 		return m.enterInput(), nil
+	case key.Matches(msg, m.keys.PageUp, m.keys.PageDown, m.keys.Live):
+		next, cmd, _ := m.handlePreviewScrollKey(msg)
+		return next, cmd
 	case key.Matches(msg, m.keys.Up):
 		list.cursor = max(list.cursor-1, 0)
 	case key.Matches(msg, m.keys.Down):
@@ -153,8 +156,13 @@ func (m Model) jumpToAgent() (tea.Model, tea.Cmd) {
 		m.setStatus("run: tmux attach -t "+session.TmuxSession, false)
 	}
 	deps := m.handoffDeps
+	m.resizer.released = true
 	return m, func() tea.Msg {
-		_, err := deps.RunTmux(context.Background(), []string{"select-window", "-t", session.WindowID})
+		ctx := context.Background()
+		err := releaseWindow(ctx, deps, session.WindowID)
+		if err == nil {
+			_, err = deps.RunTmux(ctx, []string{"select-window", "-t", session.WindowID})
+		}
 		return agentJumpMsg{Name: session.Name, Err: err}
 	}
 }
@@ -167,23 +175,15 @@ func (m Model) handleAgentJump(msg agentJumpMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) agentsView() string {
-	width := max(m.layout.Width, 20)
-	height := max(m.layout.Height-m.layout.HeaderHeight-1, 6)
-	status := ""
+	list, width, previewHeight := m.listPreviewBox()
+	parts := []string{m.renderHeader()}
+	if session, selected := m.listedSession(); selected {
+		parts = append(parts, list, m.previewView(session, width, previewHeight, true))
+	} else {
+		parts = append(parts, m.agentListBox(width, previewHeight+lipgloss.Height(list)))
+	}
 	if m.statusMsg != "" {
-		status = m.renderStatus()
-		height--
-	}
-
-	session, selected := m.listedSession()
-	list := m.agentListBox(width, height)
-	parts := []string{m.renderHeader(), list}
-	if selected {
-		list = m.agentListBox(width, 0)
-		parts = []string{m.renderHeader(), list, m.previewView(session, width, height-lipgloss.Height(list), true)}
-	}
-	if status != "" {
-		parts = append(parts, status)
+		parts = append(parts, m.renderStatus())
 	}
 	footer := agentsFooter
 	if m.preview.input {
