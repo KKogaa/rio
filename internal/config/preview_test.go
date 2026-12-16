@@ -16,6 +16,9 @@ func TestLoadAgentPreviewSettings(t *testing.T) {
 	}{
 		{"defaults", `{}`, "esc", 500 * time.Millisecond, 100 * time.Millisecond},
 		{"overrides", `{"agent_preview_interval":1000000000,"agent_preview_input_interval":50000000,"agent_input_exit_key":"ctrl+q"}`, "ctrl+q", time.Second, 50 * time.Millisecond},
+		{"upper case", `{"agent_input_exit_key":"Ctrl+Q"}`, "ctrl+q", 500 * time.Millisecond, 100 * time.Millisecond},
+		{"tab alias", `{"agent_input_exit_key":"ctrl+i"}`, "esc", 500 * time.Millisecond, 100 * time.Millisecond},
+		{"enter alias", `{"agent_input_exit_key":"ctrl+m"}`, "esc", 500 * time.Millisecond, 100 * time.Millisecond},
 		{"invalid", `{"agent_preview_interval":-1,"agent_input_exit_key":"q"}`, "esc", 500 * time.Millisecond, 100 * time.Millisecond},
 	}
 	for _, tt := range tests {

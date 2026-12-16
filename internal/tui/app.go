@@ -548,6 +548,7 @@ func (m Model) triggerSend() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m = m.closePreview()
 	example := m.activeExample(entry)
 	rKey := resultKey(entry, example)
 	req, unknown, err := m.resolveRequest(entry, example, varsSend)

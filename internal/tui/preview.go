@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,8 +11,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
-
-const ansiReset = "\x1b[0m"
 
 // agentPreview is the live view of one agent window. pinned is the session shown in
 // the workbench, watched the one being polled; gen discards polls of older targets.
@@ -84,9 +83,6 @@ func (m Model) syncPreview(cmd tea.Cmd) (Model, tea.Cmd) {
 	}
 	if target != p.watched {
 		m.preview.content = ""
-		if p.input {
-			m = m.leaveInput()
-		}
 	}
 	m.preview.watched = target
 	m.preview.fast = m.preview.input
@@ -139,8 +135,7 @@ func (m Model) endSession(window string) Model {
 	agents[i].Exited = true
 	m.agents = agents
 	if m.preview.input && m.preview.watched == window {
-		m = m.leaveInput()
-		m.setStatus("session ended", true)
+		m.setStatus(fmt.Sprintf("session ended · %s returns to rio", m.cfg.AgentInputExitKey), true)
 	}
 	return m
 }
@@ -172,6 +167,9 @@ func (m Model) closePreview() Model {
 
 // openPreview shows the session in the workbench, in place of the request and response panes.
 func (m Model) openPreview(window string) Model {
+	if m.preview.input {
+		return m
+	}
 	m.preview.pinned = window
 	if m.focus == PaneRequest {
 		m.focus = PaneResponse
@@ -187,15 +185,22 @@ func (m Model) skipHiddenPane(next FocusPane, step func(FocusPane) FocusPane) Fo
 	return step(next)
 }
 
+// outputHeight counts the lines up to the last one with visible text.
+func outputHeight(lines []string) int {
+	for i, line := range slices.Backward(lines) {
+		if strings.TrimSpace(ansi.Strip(line)) != "" {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 func previewLines(content string, width, height int) []string {
 	lines := strings.Split(strings.ReplaceAll(content, "\t", "    "), "\n")
-	end := len(lines)
-	for end > 0 && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
-		end--
-	}
+	end := outputHeight(lines)
 	lines = lines[max(end-height, 0):end]
 	for i, line := range lines {
-		lines[i] = ansi.Truncate(line, width, "") + ansiReset
+		lines[i] = ansi.Truncate(line, width, "") + ansi.ResetStyle
 	}
 	return lines
 }
@@ -220,7 +225,7 @@ func (m Model) previewView(s AgentSession, width, height int, focused bool) stri
 	default:
 		body = previewLines(m.preview.content, inner, rows)
 	}
-	if m.preview.input {
+	if m.preview.input && !s.Exited {
 		badge = "[INPUT]"
 	}
 	if badge != "" {

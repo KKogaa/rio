@@ -123,7 +123,7 @@ In the TUI, `w` adds the selected operation and case as a step, to a new or exis
 
 ## Watch and drive agent sessions from the TUI
 
-`a` starts your agent in a detached tmux window, and rio shows that window live in place of the request and response panes. `A` lists the sessions with a preview of the selected one.
+`a` starts your agent in a detached tmux window, and rio shows that window live in place of the request and response panes. `A` lists the sessions with a preview of the selected one. Sending a request closes the workbench preview; `A` still shows the session.
 
 | Key | Where | Effect |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ In the TUI, `w` adds the selected operation and case as a step, to a new or exis
 | `esc` | preview | close it |
 | `enter` | agents list | jump to the tmux window |
 
-In input mode every key goes to the agent, including `ctrl+c`, until you press `esc`. To send `esc` to the agent, choose another exit key, and `esc` is then forwarded like any other key:
+In input mode every key goes to the agent, including `ctrl+c`, until you press `esc`. To send `esc` to the agent, choose `ctrl+<letter>` as the exit key (not `ctrl+i` or `ctrl+m`, which terminals report as tab and enter), and `esc` is then forwarded like any other key:
 
 ```json
 {

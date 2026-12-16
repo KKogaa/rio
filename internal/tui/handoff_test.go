@@ -32,6 +32,7 @@ type fakeHandoff struct {
 	subOut     map[string]string
 	missing    map[string]bool
 	tmuxCalls  [][]string
+	onTmux     func([]string)
 }
 
 func (f *fakeHandoff) calls(sub string) [][]string {
@@ -50,6 +51,9 @@ func (f *fakeHandoff) runTmux(_ context.Context, args []string) (string, error) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tmuxCalls = append(f.tmuxCalls, args)
+	if f.onTmux != nil {
+		f.onTmux(args)
+	}
 	if err := f.subErr[args[0]]; err != nil {
 		return "", err
 	}

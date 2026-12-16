@@ -2,12 +2,13 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
-
-const pasteBuffer = "rio-input"
 
 // keyBatch is one pending delivery to an agent window: literal text, pasted text or a named key.
 type keyBatch struct {
@@ -23,10 +24,7 @@ type keySender struct {
 	busy  bool
 }
 
-type keysSentMsg struct {
-	window string
-	err    error
-}
+type keysSentMsg struct{ err error }
 
 var tmuxKeyNames = map[string]string{
 	"enter": "Enter", "backspace": "BSpace", "tab": "Tab", "esc": "Escape",
@@ -81,18 +79,37 @@ func escapeSemicolon(arg string) string {
 	return arg
 }
 
-func (b keyBatch) tmuxCommands() [][]string {
-	switch {
-	case b.name != "":
-		return [][]string{{"send-keys", "-t", b.window, escapeSemicolon(b.name)}}
-	case b.paste:
-		return [][]string{
-			{"set-buffer", "-b", pasteBuffer, "--", escapeSemicolon(b.text)},
-			{"paste-buffer", "-p", "-d", "-b", pasteBuffer, "-t", b.window},
-		}
-	default:
-		return [][]string{{"send-keys", "-t", b.window, "-l", "--", escapeSemicolon(b.text)}}
+func (b keyBatch) sendArgs() []string {
+	if b.name != "" {
+		return []string{"send-keys", "-t", b.window, escapeSemicolon(b.name)}
 	}
+	return []string{"send-keys", "-t", b.window, "-l", "--", escapeSemicolon(b.text)}
+}
+
+func (b keyBatch) deliver(ctx context.Context, deps HandoffDeps) error {
+	if b.paste {
+		return pasteText(ctx, deps, b.window, b.text)
+	}
+	_, err := deps.RunTmux(ctx, b.sendArgs())
+	return err
+}
+
+// pasteText goes through a file: tmux rejects commands longer than about 16 KB.
+func pasteText(ctx context.Context, deps HandoffDeps, window, text string) error {
+	path, err := writeHandoffContextFile(deps.RuntimeDir(), text)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(path) }()
+
+	buffer := filepath.Base(path)
+	if _, err := deps.RunTmux(ctx, []string{"load-buffer", "-b", buffer, path}); err != nil {
+		return fmt.Errorf("load paste buffer: %w", err)
+	}
+	if _, err := deps.RunTmux(ctx, []string{"paste-buffer", "-p", "-d", "-b", buffer, "-t", window}); err != nil {
+		return fmt.Errorf("paste: %w", err)
+	}
+	return nil
 }
 
 func (s keySender) push(b keyBatch) keySender {
@@ -112,7 +129,7 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.leaveInput(), nil
 	}
 	batch, ok := keyToBatch(m.preview.watched, msg)
-	if !ok {
+	if !ok || m.preview.watched == "" {
 		return m, nil
 	}
 	m.sender = m.sender.push(batch)
@@ -125,22 +142,19 @@ func (m Model) sendNextKeys() (Model, tea.Cmd) {
 	}
 	batch := m.sender.queue[0]
 	m.sender = keySender{queue: m.sender.queue[1:], busy: true}
-	run := m.handoffDeps.RunTmux
+	deps := m.handoffDeps
 	return m, func() tea.Msg {
-		for _, args := range batch.tmuxCommands() {
-			if _, err := run(context.Background(), args); err != nil {
-				return keysSentMsg{window: batch.window, err: err}
-			}
-		}
-		return keysSentMsg{window: batch.window}
+		return keysSentMsg{err: batch.deliver(context.Background(), deps)}
 	}
 }
 
 func (m Model) handleKeysSent(msg keysSentMsg) (tea.Model, tea.Cmd) {
 	m.sender.busy = false
 	if msg.err != nil {
+		// Input mode stays on so the rest of the typing never runs as rio commands.
 		m.sender.queue = nil
-		return m.endSession(msg.window), nil
+		m.setStatus(fmt.Sprintf("could not send keys: %v · %s leaves", msg.err, m.cfg.AgentInputExitKey), true)
+		return m, nil
 	}
 	return m.sendNextKeys()
 }

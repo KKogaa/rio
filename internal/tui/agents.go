@@ -14,7 +14,6 @@ import (
 
 const (
 	agentsFooter        = "↑↓ move · enter jump · i input · x forget · esc close"
-	agentsListRows      = 4
 	agentsNoTargetWidth = 60
 	agentsNoAgeWidth    = 80
 )
@@ -200,8 +199,9 @@ func (m Model) agentListBox(width, height int) string {
 	if len(m.agents) == 0 {
 		rows = append(rows, m.styles.Muted.Render("No agent windows yet. Select an operation and press a."))
 	}
-	first := max(m.agentList.cursor-agentsListRows+1, 0)
-	last := min(first+agentsListRows, len(m.agents))
+	visible := max(m.layout.Height/4, 1)
+	first := max(m.agentList.cursor-visible+1, 0)
+	last := min(first+visible, len(m.agents))
 	for i := first; i < last; i++ {
 		row := ansi.Truncate(agentRow(m.agents[i], m.layout.Width), max(width-6, 10), "…")
 		if i == m.agentList.cursor {

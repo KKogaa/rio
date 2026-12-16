@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -164,15 +165,33 @@ func TestPreviewInputKeepsOrderWhileASendIsRunning(t *testing.T) {
 	}
 }
 
-func TestPreviewInputPastesThroughATmuxBuffer(t *testing.T) {
+func TestPreviewInputPastesLargeTextThroughAFile(t *testing.T) {
 	e, _ := previewEnv(t, nil)
 	e.key("i")
+	text := strings.Repeat("line\n", 5000)
+	var loaded string
+	e.fake.onTmux = func(args []string) {
+		if args[0] == "load-buffer" {
+			data, err := os.ReadFile(args[len(args)-1])
+			if err != nil {
+				t.Error(err)
+			}
+			loaded = string(data)
+		}
+	}
 
-	e.flush(e.feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("one\ntwo"), Paste: true}))
+	e.flush(e.feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}))
 
-	paste := e.fake.calls("paste-buffer")
-	if len(e.fake.calls("set-buffer")) != 1 || len(paste) != 1 || strings.Join(paste[0], " ") != "paste-buffer -p -d -b rio-input -t @7" {
-		t.Errorf("tmux calls = %q", e.fake.tmuxCalls)
+	load, paste := e.fake.calls("load-buffer"), e.fake.calls("paste-buffer")
+	if loaded != text || len(load) != 1 || len(paste) != 1 {
+		t.Fatalf("tmux calls = %q, loaded %d bytes", e.fake.tmuxCalls, len(loaded))
+	}
+	want := "paste-buffer -p -d -b " + load[0][2] + " -t @7"
+	if got := strings.Join(paste[0], " "); got != want {
+		t.Errorf("paste args = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(load[0][3]); !os.IsNotExist(err) {
+		t.Errorf("paste file should be removed: %v", err)
 	}
 }
 
@@ -239,15 +258,42 @@ func TestPreviewDeadWindowShowsSessionEnded(t *testing.T) {
 	}
 }
 
-func TestPreviewFailedSendEndsTheSession(t *testing.T) {
+func TestPreviewFailedSendKeepsInputMode(t *testing.T) {
 	e, _ := previewEnv(t, nil)
 	e.key("i")
-	e.fake.subErr = map[string]error{"send-keys": errors.New("can't find window: @7")}
+	e.fake.subErr = map[string]error{"send-keys": errors.New("boom")}
 
 	e.flush(e.key("x"))
 
-	if strings.Contains(e.model.View(), "[INPUT]") || e.model.StatusMessage() != "session ended" {
-		t.Errorf("status = %q\n%s", e.model.StatusMessage(), e.model.View())
+	if got := e.model.StatusMessage(); got != "could not send keys: boom · esc leaves" {
+		t.Errorf("status = %q", got)
+	}
+	if e.model.AgentSessions()[0].Exited || !strings.Contains(e.model.View(), "[INPUT]") {
+		t.Errorf("a failed send must not end the session:\n%s", e.model.View())
+	}
+}
+
+func TestPreviewTypingIntoADeadWindowRunsNoCommands(t *testing.T) {
+	e, _ := previewEnv(t, nil)
+	e.fake.subErr = map[string]error{"capture-pane": errors.New("can't find window: @7")}
+	e.deliver(e.key("i"))
+
+	if cmd := e.key("q"); cmd != nil || len(e.sent()) != 0 {
+		t.Errorf("keys after the window closed must be dropped, sent %q", e.sent())
+	}
+	e.key("esc")
+	if got := e.model.StatusMessage(); got != "" || !strings.Contains(e.model.View(), "Session ended") {
+		t.Errorf("status = %q\n%s", got, e.model.View())
+	}
+}
+
+func TestPreviewClosesWhenARequestIsSent(t *testing.T) {
+	e, _ := previewEnv(t, nil)
+
+	e.key("r")
+
+	if view := e.model.View(); !strings.Contains(view, "3 Response") {
+		t.Errorf("the response pane should be back:\n%s", view)
 	}
 }
 

@@ -73,6 +73,16 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "rio", "config.json"), nil
 }
 
+// inputExitKey keeps "esc" or a ctrl+letter the terminal can report; ctrl+i and ctrl+m arrive as tab and enter.
+func inputExitKey(key string) string {
+	key = strings.ToLower(key)
+	letter, isCtrl := strings.CutPrefix(key, "ctrl+")
+	if isCtrl && len(letter) == 1 && strings.Contains("abcdefghjklnopqrstuvwxyz", letter) {
+		return key
+	}
+	return DefaultConfig().AgentInputExitKey
+}
+
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
 	if path == "" {
@@ -112,9 +122,7 @@ func Load(path string) (Config, error) {
 	if cfg.AgentPreviewInputInterval <= 0 {
 		cfg.AgentPreviewInputInterval = DefaultConfig().AgentPreviewInputInterval
 	}
-	if cfg.AgentInputExitKey != "esc" && !strings.HasPrefix(cfg.AgentInputExitKey, "ctrl+") {
-		cfg.AgentInputExitKey = DefaultConfig().AgentInputExitKey
-	}
+	cfg.AgentInputExitKey = inputExitKey(cfg.AgentInputExitKey)
 	if cfg.Harnesses == nil {
 		cfg.Harnesses = map[string]HarnessEntry{}
 	}
