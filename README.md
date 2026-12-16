@@ -65,6 +65,30 @@ rio send openapi.yaml "GET /users/{userId}" --example admin --server http://loca
 rio send openapi.yaml createUser --body '{"name":"Alan Turing"}' --header 'X-Request-ID: demo' --json --fail
 ```
 
+### Edit a request in the TUI
+
+Press `e` (or `b` for the body) on an operation, or `n` for a new one. The editor is modal, like vim, and opens in NORMAL mode.
+
+| Mode | Keys |
+| --- | --- |
+| NORMAL | `j`/`k` move between fields, `gg`/`G` first/last, `tab`/`shift+tab` cycle, `ctrl+d`/`ctrl+u` scroll Headers or Body, `i`/`a`/`enter` edit, `?` help |
+| INSERT | type to edit, `tab`/`shift+tab` change field, `esc` back to NORMAL |
+| Command (`:`) | `enter` runs, `esc` cancels |
+
+| Command | Effect |
+| --- | --- |
+| `:w` or `ctrl+s` | Save to the rio store. The spec file is not touched. |
+| `:wq`, `:x`, `ZZ` | Save to the rio store and close |
+| `:q`, `esc` | Close; refused while there are unsaved changes |
+| `:q!`, `ZQ` | Discard and close |
+| `:wspec` | Save the request as a case in the spec (a companion document for contracts rio doesn't own) and close |
+| `:reset` | Reset the fields to the spec; the next `:w` removes the saved edit |
+| `:e`, `E` | Edit the body in `$VISUAL` / `$EDITOR` |
+
+In New Operation, `:w` creates the operation; `:wspec`, `:reset` and `:e` are not available.
+
+A `●` on a field means it differs from the spec.
+
 ### Named examples
 
 A named example is an entry under OpenAPI's `examples` map, on a parameter or on a request body media type. Every entry that shares a name forms one test case:

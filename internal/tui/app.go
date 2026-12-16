@@ -272,6 +272,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case storeFailedMsg:
 		m.setStatus("could not save edit: "+msg.err.Error(), true)
+		if m.editor != nil {
+			m.editor.notice = ""
+			m.editor.validationErr = "could not save edit: " + msg.err.Error()
+			m.editor.saved, m.editor.stored = nil, false
+		}
 		return m, nil
 
 	case CaseSavedMsg:
@@ -354,7 +359,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.editor != nil {
-		return m, m.editor.Update(msg, m.submitEditor)
+		_, cmd := m.editor.Update(msg)
+		return m, cmd
 	}
 
 	if m.activeView == viewWorkflows {
@@ -618,7 +624,7 @@ func (m *Model) applyLayout(width, height int) {
 	m.layout = computeLayout(width, height, m.help.ShowAll, m.statusMsg != "")
 	m.help.Width = width
 	if m.editor != nil {
-		m.editor.SetSize(width, max(height-m.layout.HeaderHeight-1, 8))
+		m.editor.SetSize(width, m.editorHeight())
 	}
 	if m.layout.Mode == LayoutTooSmall {
 		return
@@ -736,9 +742,8 @@ func (m Model) View() string {
 	}
 
 	if m.editor != nil {
-		editorView := m.editor.View(m.styles)
-		helpView := m.editor.HelpLine(m.styles)
-		return lipgloss.JoinVertical(lipgloss.Left, header, editorView, helpView)
+		helpView := m.styles.HelpBar.Render(m.help.View(m.editorHelp()))
+		return lipgloss.JoinVertical(lipgloss.Left, header, m.editor.View(m.styles), m.editor.ModeLine(m.styles), helpView)
 	}
 
 	specsView := m.specList.View(m.focus == PaneSpecs, m.styles)
@@ -810,26 +815,56 @@ func (m Model) responseBadge() string {
 func (m Model) openNewOpEditor() (tea.Model, tea.Cmd) {
 	ed := NewOperationEditor()
 	if m.layout.Width > 0 && m.layout.Height > 0 {
-		ed.SetSize(m.layout.Width, max(m.layout.Height-m.layout.HeaderHeight-1, 8))
+		ed.SetSize(m.layout.Width, m.editorHeight())
 	}
 	m.editor = ed
 	return m, textinput.Blink
 }
 
+// editorHeight leaves room for the header, mode line and help below the editor.
+func (m Model) editorHeight() int {
+	return max(m.layout.Height-m.layout.HeaderHeight-m.layout.HelpHeight-1, 8)
+}
+
 func (m Model) handleEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyCtrlC:
+	if msg.Type == tea.KeyCtrlC {
 		m.cancelActiveRun()
 		return m, m.quit()
-	case tea.KeyEsc:
-		m.editor = nil
+	}
+	if msg.String() == "?" && m.editor.vim == vimNormal {
+		m.help.ShowAll = !m.help.ShowAll
+		m.applyLayout(m.layout.Width, m.layout.Height)
 		return m, nil
 	}
-	if next, cmd, handled := m.handleRequestEditorKey(msg); handled {
-		return next, cmd
+	action, cmd := m.editor.Update(msg)
+	next, actionCmd := m.runEditorAction(action)
+	return next, tea.Batch(cmd, actionCmd)
+}
+
+func (m Model) runEditorAction(action editorAction) (tea.Model, tea.Cmd) {
+	switch action {
+	case actApply:
+		return m.applyEditor(false)
+	case actApplyQuit:
+		return m.applyEditor(true)
+	case actQuit, actDiscard:
+		m.editor = nil
+		return m, nil
+	case actSaveSpec:
+		return m, m.submitEditor(m.editor)
+	case actExternal:
+		return m.openExternalEditor()
+	default:
+		return m, nil
 	}
-	m.editor.resetRequested = false
-	return m, m.editor.Update(msg, m.submitEditor)
+}
+
+// applyEditor saves to the rio store; creating the operation is New Operation's only save.
+func (m Model) applyEditor(closeAfter bool) (tea.Model, tea.Cmd) {
+	if m.editor.Mode() == EditorModeNewOp {
+		return m, m.submitEditor(m.editor)
+	}
+	return m.applyEditorOverride(closeAfter)
 }
 
 func (m Model) submitEditor(ed *Editor) tea.Cmd {
