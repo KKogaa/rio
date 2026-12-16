@@ -207,7 +207,7 @@ func TestInvalidJSONBlocksApply(t *testing.T) {
 
 	m = openInsert(m, 'b')
 	m = typeText(m, `{"a":`)
-	if !strings.Contains(m.View(), "invalid JSON at 1:") {
+	if !strings.Contains(m.View(), "JSON ✗ 1:") {
 		t.Fatalf("expected live JSON error in body label, view:\n%s", m.View())
 	}
 	m = pressType(m, tea.KeyCtrlS)
@@ -222,7 +222,7 @@ func TestInvalidJSONBlocksApply(t *testing.T) {
 	}
 
 	m = typeText(m, `1}`)
-	if !strings.Contains(m.View(), "valid JSON") {
+	if !strings.Contains(m.View(), "JSON ✓") {
 		t.Fatalf("expected valid JSON label, view:\n%s", m.View())
 	}
 }

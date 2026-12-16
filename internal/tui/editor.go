@@ -16,6 +16,7 @@ import (
 	"github.com/KKogaa/rio/internal/contracts"
 	"github.com/KKogaa/rio/internal/env"
 	"github.com/KKogaa/rio/internal/openapi"
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -84,9 +85,15 @@ type Editor struct {
 	opURLInput    textinput.Model
 
 	vim      vimMode
-	pending  rune
+	pending  string
 	cmdInput textinput.Model
 	notice   string
+
+	register   vimRegister
+	histories  map[fieldRef]*vimHistory
+	change     *vimSnapshot
+	wantColumn int
+	quitHinted bool
 	// saved holds the field values at open or last apply, for the dirty guard.
 	saved []string
 	// specValues holds the values of a fresh spec editor; nil for New Operation.
@@ -139,6 +146,7 @@ func NewCaseEditor(entry OperationEntry, opts openapi.ResolveOptions, specsDir s
 		bodyInput:        body,
 		bodyResolved:     resolveErr == nil,
 		cmdInput:         newCommandInput(),
+		wantColumn:       -1,
 	}
 	ed.applyFocus()
 	ed.saved = ed.values()
@@ -156,6 +164,7 @@ func NewOperationEditor() *Editor {
 		opMethodInput: method,
 		opURLInput:    rawURL,
 		cmdInput:      newCommandInput(),
+		wantColumn:    -1,
 	}
 	ed.applyFocus()
 	ed.saved = ed.values()
@@ -494,16 +503,30 @@ func (e *Editor) moveFocus(delta int) {
 }
 
 func (e *Editor) setFocus(idx int) {
+	e.commitChange()
 	e.focusIndex = min(max(idx, 0), len(e.fields())-1)
 	e.applyFocus()
+	if e.vim == vimInsert {
+		e.beginChange()
+		return
+	}
+	ref := e.focusedRef()
+	b := e.buffer(ref)
+	b.clampNormal()
+	e.place(ref, b)
 }
 
 func (e *Editor) applyFocus() {
 	e.blurAll()
-	if e.vim != vimInsert {
+	if e.vim == vimCommand {
 		return
 	}
 	ref := e.focusedRef()
+	mode := cursor.CursorStatic
+	if e.vim == vimInsert {
+		mode = cursor.CursorBlink
+	}
+	e.setCursorMode(ref, mode)
 	if isTextarea(ref) {
 		e.textArea(ref).Focus()
 		return
@@ -689,6 +712,7 @@ func newSingleInput(placeholder, value string) textinput.Model {
 	in := textinput.New()
 	in.Placeholder = placeholder
 	in.SetValue(value)
+	in.CursorStart()
 	in.Prompt = ""
 	in.PlaceholderStyle = DefaultStyles().Placeholder
 	return in
