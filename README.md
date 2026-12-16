@@ -71,7 +71,7 @@ Press `e` (or `b` for the body) on an operation, or `n` for a new one. The edito
 
 | Mode | Keys |
 | --- | --- |
-| NORMAL | `j`/`k` move between fields, `gg`/`G` first/last, `tab`/`shift+tab` cycle, `ctrl+d`/`ctrl+u` scroll Headers or Body, `i`/`a`/`enter` edit, `?` help |
+| NORMAL | the cursor stays in the focused field; see the keys below. `?` help |
 | INSERT | type to edit, `tab`/`shift+tab` change field, `esc` back to NORMAL |
 | Command (`:`) | `enter` runs, `esc` cancels |
 
@@ -79,13 +79,31 @@ Press `e` (or `b` for the body) on an operation, or `n` for a new one. The edito
 | --- | --- |
 | `:w` or `ctrl+s` | Save to the rio store. The spec file is not touched. |
 | `:wq`, `:x`, `ZZ` | Save to the rio store and close |
-| `:q`, `esc` | Close; refused while there are unsaved changes |
+| `:q` | Close; refused while there are unsaved changes |
 | `:q!`, `ZQ` | Discard and close |
 | `:wspec` | Save the request as a case in the spec (a companion document for contracts rio doesn't own) and close |
 | `:reset` | Reset the fields to the spec; the next `:w` removes the saved edit |
-| `:e`, `E` | Edit the body in `$VISUAL` / `$EDITOR` |
+| `:e` | Edit the body in `$VISUAL` / `$EDITOR` |
+| `:fmt`, `==` | Pretty-print a JSON body; on invalid JSON the cursor moves to the error |
 
-In New Operation, `:w` creates the operation; `:wspec`, `:reset` and `:e` are not available.
+| NORMAL keys | Effect |
+| --- | --- |
+| `h` `l`, `w` `b` `e`, `W` `B` `E` | Move by character, word or WORD |
+| `0` `^` `$`, `f`/`t` + char | Move within the line |
+| `j`/`k` | Move by line in Headers and Body, continuing into the next or previous field |
+| `ctrl+j`/`ctrl+k`, `tab`/`shift+tab`, `gg`/`G` | Jump between fields; first and last field |
+| `ctrl+d`/`ctrl+u` | Half a page in Headers or Body |
+| `i` `a` `I` `A` `o` `O`, `enter` | Insert (`o`/`O` in Headers and Body only) |
+| `x` `dd` `D` | Delete |
+| `C` `cc` `S` `cw` `ciw` `ci"` | Change |
+| `yy`, `p` | Copy a line, put |
+| `u`, `ctrl+r` | Undo, redo (per field) |
+
+`esc` never closes the editor; use `:q`, `:q!`, `ZZ` or `ZQ`.
+
+In a JSON body, `enter` keeps the indent and adds a level after `{` or `[`, a closing bracket on a blank line moves back one level, and the box title shows `JSON ✓` or `JSON ✗ line:col` as you type.
+
+In New Operation, `:w` creates the operation; `:wspec`, `:reset`, `:e` and `:fmt` are not available.
 
 A `●` on a field means it differs from the spec.
 
